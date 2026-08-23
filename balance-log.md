@@ -383,3 +383,58 @@ Appended by `node test/balance-batch.js`. Newest at the bottom.
 | 3 | win | 121.6 | 80.1 | 0/5 |
 | 4 | win | 563.5 | 92.7 | 0/5 |
 
+
+## Batch 2026-08-23 16:24:27 — bot sector-sweep exploration (post shield-v7)
+
+`runs=10 seed=1 cap=300s terraform=true skills=1`
+
+### skill=1 — win 10/10 (deaths 0, timeouts 0) | win time min/med/max 73.1/154.2/252.0s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 156.8 | 86.8 | 0/4 |
+| 2 | win | 239.5 | 78.6 | 0/5 |
+| 3 | win | 75.5 | 90.5 | 0/5 |
+| 4 | win | 252.0 | 71.9 | 0/5 |
+| 5 | win | 153.1 | 83.8 | 0/3 |
+| 6 | win | 73.1 | 95.6 | 0/3 |
+| 7 | win | 109.3 | 91.4 | 0/4 |
+| 8 | win | 184.0 | 81.6 | 0/4 |
+| 9 | win | 77.1 | 90.6 | 0/5 |
+| 10 | win | 154.2 | 83.2 | 0/4 |
+
+
+## Batch 2026-08-23 16:24:49 — sector-sweep exploration, lower skills (arc baseline for amp/Director re-tune)
+
+`runs=10 seed=1 cap=300s terraform=true skills=0.6,0.3`
+
+### skill=0.6 — win 9/10 (deaths 0, timeouts 1) | win time min/med/max 67.5/131.2/281.4s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 137.9 | 88.8 | 0/4 |
+| 2 | win | 146.2 | 84.0 | 0/5 |
+| 3 | win | 80.0 | 91.2 | 0/5 |
+| 4 | timeout | 299.8 | 74.2 | 2/5 |
+| 5 | win | 203.5 | 87.0 | 0/3 |
+| 6 | win | 91.5 | 94.1 | 0/3 |
+| 7 | win | 80.5 | 93.9 | 0/4 |
+| 8 | win | 281.4 | 83.2 | 0/4 |
+| 9 | win | 67.5 | 92.4 | 0/5 |
+| 10 | win | 131.2 | 87.2 | 0/4 |
+
+### skill=0.3 — win 10/10 (deaths 0, timeouts 0) | win time min/med/max 76.0/102.7/271.5s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 153.6 | 88.5 | 0/4 |
+| 2 | win | 77.9 | 92.5 | 0/5 |
+| 3 | win | 102.7 | 85.5 | 0/5 |
+| 4 | win | 271.5 | 70.7 | 0/5 |
+| 5 | win | 101.6 | 86.8 | 0/3 |
+| 6 | win | 93.3 | 94.2 | 0/3 |
+| 7 | win | 139.0 | 88.2 | 0/4 |
+| 8 | win | 181.6 | 86.9 | 0/4 |
+| 9 | win | 76.0 | 91.4 | 0/5 |
+| 10 | win | 97.3 | 90.9 | 0/4 |
+

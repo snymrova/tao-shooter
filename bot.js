@@ -94,6 +94,7 @@
       this._knownAnchors = new Set(); // anchors discovered by sight this run
       this._exploreTarget = null;  // world pos of nearest corruption (cached scan)
       this._exploreTick = 0;       // frames until the next exploration scan
+      this._visitedSectors = new Set(); // coarse map sectors fully swept by sight
       this.onFrame = null;         // optional hook (harness sets it for telemetry)
     }
 
@@ -156,6 +157,7 @@
         this._knownAnchors.clear();
         this._exploreTarget = null;
         this._exploreTick = 0;
+        this._visitedSectors.clear();
         game.startRun();
       } else if (st === 'tree') {
         this._buySkills(game);
@@ -420,6 +422,17 @@
     // player, rescanned every ~half second. Corruption radiates from anchors,
     // so walking the gradient uphill is how a human finds the sources. O(tiles)
     // — cheap enough at 2Hz, and cached between scans.
+    //
+    // Late-game refinement: plain nearest-corruption grinds dormant leftover
+    // fields while the last sight-gated anchor sits in never-visited territory
+    // (~20% of shield-v7 batch runs timed out at 300s this way). So the map is
+    // divided into coarse sectors; a sector counts as swept once the player has
+    // stood close enough to its center that anchorSightRange covered ALL of it
+    // (swept => any anchor there would be discovered). While living anchors
+    // remain (count is HUD-level info, positions stay sight-gated), exploration
+    // prefers corruption in unswept sectors, or the nearest unswept sector when
+    // no such corruption exists. With every anchor dead it reverts to plain
+    // nearest-corruption cleanup for the clean% half of the win condition.
     _exploreScent(game, p) {
       if (--this._exploreTick > 0) return this._exploreTarget;
       this._exploreTick = 30;
@@ -427,15 +440,58 @@
       const T = root.TILE || { CORRUPTION: 3 };
       this._exploreTarget = null;
       if (!w || !w.getTile) return null;
+
+      const ts = root.TILE_SIZE || 48;
+      const ww = w.cols * ts, wh = w.rows * ts;
+      const SEC = 640; // px; half-diagonal 453 + 440 center threshold < sight 900
+      const scols = Math.ceil(ww / SEC), srows = Math.ceil(wh / SEC);
+      const secIdx = (wx, wy) => {
+        const sc = Math.min(scols - 1, (wx / SEC) | 0);
+        const sr = Math.min(srows - 1, (wy / SEC) | 0);
+        return sr * scols + sc;
+      };
+
+      // mark the current sector swept once its whole area is within sight
+      const psc = Math.min(scols - 1, (p.x / SEC) | 0);
+      const psr = Math.min(srows - 1, (p.y / SEC) | 0);
+      if (len((psc + 0.5) * SEC - p.x, (psr + 0.5) * SEC - p.y) < 440) {
+        this._visitedSectors.add(psr * scols + psc);
+      }
+
+      const hunting = w.livingAnchors ? w.livingAnchors() > 0 : true;
       const [pc, pr] = w.coordToTile(p.x, p.y);
-      let bd = Infinity;
+      let bd = Infinity, anyBd = Infinity, anyTarget = null;
       for (let r = 0; r < w.rows; r++) {
         for (let c = 0; c < w.cols; c++) {
           if (w.getTile(c, r) !== T.CORRUPTION) continue;
           const dc = c - pc, dr = r - pr, d = dc * dc + dr * dr;
-          if (d < bd) { bd = d; this._exploreTarget = w.tileToWorld(c, r); }
+          if (d < anyBd) { anyBd = d; anyTarget = w.tileToWorld(c, r); }
+          if (hunting && d < bd) {
+            const [wx, wy] = w.tileToWorld(c, r);
+            if (!this._visitedSectors.has(secIdx(wx, wy))) {
+              bd = d;
+              this._exploreTarget = [wx, wy];
+            }
+          }
         }
       }
+
+      if (hunting && !this._exploreTarget) {
+        // no corruption on unswept ground — sweep the nearest unseen sector;
+        // the remaining sight-gated anchors are necessarily in one
+        let sbd = Infinity;
+        for (let sr = 0; sr < srows; sr++) {
+          for (let sc = 0; sc < scols; sc++) {
+            if (this._visitedSectors.has(sr * scols + sc)) continue;
+            const x = Math.min((sc + 0.5) * SEC, ww - ts);
+            const y = Math.min((sr + 0.5) * SEC, wh - ts);
+            const d = len(x - p.x, y - p.y);
+            if (d < sbd) { sbd = d; this._exploreTarget = [x, y]; }
+          }
+        }
+      }
+
+      if (!this._exploreTarget) this._exploreTarget = anyTarget;
       return this._exploreTarget;
     }
 

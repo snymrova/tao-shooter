@@ -18,14 +18,15 @@
   shooter-only bot (terraform off) 0/10 — objective play is mandatory.
   SIM_VERSION 6 → 7 (old replay tokens invalidated).
 
-### Bot last-anchor exploration (follow-up from shield v7 batches)
-- **What:** ~20% of runs time out at 300s with clean% 70-88% and 1-2 anchors
-  left undiscovered — they DO convert to wins by ~600s. The bot's scent-based
-  exploration is slow to find the last sight-gated anchor on a held map.
-- **Why it's minor:** humans see anchors on the minimap; this only skews bot
-  telemetry tails.
-- **Where to start:** `bot.js` `_exploreScent` — bias exploration toward map
-  regions never yet visited once no corruption gradient exists.
+### ~~Bot last-anchor exploration~~ — RESOLVED 2026-08-23 (sector sweep)
+- **Fix:** `bot.js` `_exploreScent` now tracks coarse 640px sectors swept by
+  sight (visited ⇒ any anchor there was discovered). While living anchors
+  remain (HUD-level count; positions stay sight-gated), exploration prefers
+  corruption on unswept ground, falling back to the nearest unswept sector —
+  the last anchor is necessarily in one. All anchors dead → plain
+  nearest-corruption cleanup.
+- **Result:** skill=1 10/10 wins, 0 timeouts (was 8/10 with ~20% timing out at
+  300s), median 154s — inside the 150-200s band. See balance-log.md.
 
 ### Mouse aim quantization
 - **What:** Quantize mouseX/mouseY at the source (Shell + bot) to reduce replay token size
