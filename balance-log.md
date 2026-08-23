@@ -848,3 +848,15 @@ Appended by `node test/balance-batch.js`. Newest at the bottom.
 | 9 | death | 36.5 | 88.3 | 5/5 |
 | 10 | timeout | 299.6 | 82.8 | 1/4 |
 
+
+## Batch 2026-08-23 16:43:29 — smoke test: telemetry-enriched JSON sidecar
+
+`runs=2 seed=1 cap=300s terraform=true skills=1`
+
+### skill=1 — win 2/2 (deaths 0, timeouts 0) | win time min/med/max 157.9/242.7/242.7s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 157.9 | 87.5 | 0/4 |
+| 2 | win | 242.7 | 82.4 | 0/5 |
+
