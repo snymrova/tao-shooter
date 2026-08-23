@@ -125,26 +125,25 @@
 
   // ---- Mastery score (0-100) from a run's aggregate metrics ----
   // Inputs are normalized against "good play" target bands; weights sum to 1.
-  // Bands recalibrated 2026-08-22 after roadmap steps 1-3 (wider Director
-  // range, weapon archetypes, chaos events) shifted the distributions
-  // (6-seed skill-sweep batches):
-  //   - accuracy: multi-pellet weapons count every pellet as a shot, so the
-  //     blended connect rate is structurally lower (fan ~0.13 even when used
-  //     well); the old 0.60 target became unreachable.
-  //   - kills/min: skill-1.0 bot best is ~36 post-chaos (was ~16 pre-step-1);
-  //     the old 60 target under-credited even excellent play.
-  //   - survival: 30-40-enemy hordes mean everyone spends more time near
-  //     threats; the 0.5-floor band saturated (all bots scored 0.92+). The
-  //     narrow 0.70->0.98 band restores discrimination.
-  //   - eAPM: raised slightly for the faster pace; still a human-scale target
-  //     (the bot's ~520 is inhuman and pins this at 1.0 by design).
+  // Bands recalibrated 2026-08-23 for the shield-v7 arc (purify-first anchor
+  // gating moved the median win from 28-102s to ~150-200s; 10-seed skill-sweep
+  // probe on the new arc):
+  //   - survival: objective play keeps everyone away from danger for long
+  //     purify stretches — the 0.70->0.98 band saturated again (all bots
+  //     0.93-1.00). The 0.85->0.98 band restores discrimination.
+  //   - kills/min: long terraform phases dilute combat; batch averages fell
+  //     36 -> ~23-28, so 36 under-credited good play. Full marks at 30.
+  //   - accuracy: unchanged — observed 0.11-0.59 (avg 0.31) spreads well
+  //     across the 0.45 band (multi-pellet fan still counts every pellet).
+  //   - eAPM: unchanged, still a human-scale target (bot ~900 pins it at 1.0
+  //     by design).
   const W = { acc: 0.22, surv: 0.20, apm: 0.18, kpm: 0.15, div: 0.10, territory: 0.15 };
   function mastery(s) {
     const n = {
       acc:       clamp01((s.accuracy || 0) / 0.45),           // 45% connect rate = full marks
-      surv:      clamp01(((s.survival || 0) - 0.70) / 0.28),  // 70%->98% danger-free
+      surv:      clamp01(((s.survival || 0) - 0.85) / 0.13),  // 85%->98% danger-free
       apm:       clamp01((s.eAPMpeak || 0) / 180),            // 180 eAPM = full marks
-      kpm:       clamp01((s.killsPerMin || 0) / 36),          // 36 kills/min = full marks
+      kpm:       clamp01((s.killsPerMin || 0) / 30),          // 30 kills/min = full marks
       div:       clamp01(s.diversity || 0),
       territory: clamp01(s.territoryFrac || 0),
     };

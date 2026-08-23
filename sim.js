@@ -58,7 +58,7 @@ const REBIRTH_RADIUS     = 360;     // px: range of the Rebirth spread-resistanc
 // (enemy stats, spawn rules, skill math, RNG usage). Replay tokens carry this; a
 // mismatch means an old token would re-sim WRONG, so the renderer refuses it
 // instead of producing a garbage clip. (CQ3)
-const SIM_VERSION = 7;  // anchor purify-first shield gating (world.js CorruptionAnchor)
+const SIM_VERSION = 8;  // Director retune for the shield-v7 arc (escalation 300s, corruption pressure /0.30)
 
 // ---------- RNG ----------
 // mulberry32 — tiny, fast, seedable PRNG. ONE implementation; both the SIM

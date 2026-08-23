@@ -89,9 +89,11 @@
       const p = game.player;
       const hpFrac = p.maxHp ? p.hp / p.maxHp : 1;
 
-      // time-based escalation: ramps up over 10 minutes
+      // time-based escalation. Ramp sized to the run arc: shield v7 moved the
+      // median win to ~150-200s, so the old 600s ramp never got past ~0.3 —
+      // 300s means a typical run traverses most of it and a stalled run tops out.
       this._gameClock += dt;
-      this._escalationBaseline = clamp01(this._gameClock / 600);
+      this._escalationBaseline = clamp01(this._gameClock / 300);
 
       // detect "just got hit" (deterministic; no event needed)
       if (hpFrac < this._prevHp - 0.0001) this._recentHit = RECENT_HIT;
@@ -111,12 +113,23 @@
       const threatNorm = clamp01(near / 6);
       const comboNorm = clamp01((game.combo || 0) / 12);
 
-      // corruption pressure adds to intensity
-      const corrNorm = game.cleanPercent != null ? clamp01(1 - game.cleanPercent) : 0.3;
+      // The pre-shield "corruption pressure" term was retired 2026-08-23.
+      // It read (1 - clean) as ambient challenge, which fit full-map spread;
+      // under the shield-v7 anchor-gated spread the map sits 70-95% clean and
+      // the term was a ~0.01-0.05 no-op. Recalibrating it against the win
+      // threshold failed in BOTH directions on 20-seed A/B batches: as added
+      // pressure it hit players exactly when they were behind on territory
+      // (and intensity also drives corruptionSpeed), turning deficits into
+      // death spirals; as relief it subsidized rushes (median win 144s→112s,
+      // min 43s). Objective standing is not a fair intensity input here.
 
-      // comfort: high HP + low threat + running combo = coasting → push harder
+      // comfort: high HP + low threat + running combo = coasting → push harder.
+      // (A hpFrac*0.75 "headroom" variant was tried and rejected 2026-08-23:
+      // it dropped the skill=1 median win to 99s, far under the 150-200s band.
+      // An unhurt player riding max intensity is by design — chaos events
+      // spend that pressure; humans, unlike the bot, take hits and get grace.)
       let target = clamp01(hpFrac - threatNorm * 0.5 + comboNorm * 0.2
-                         + this._escalationBaseline * 0.25 + corrNorm * 0.15);
+                         + this._escalationBaseline * 0.25);
 
       // --- fairness / grace ---
       if (hpFrac < GRACE_HP) target = Math.min(target, 0.30);
