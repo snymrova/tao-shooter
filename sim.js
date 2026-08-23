@@ -34,7 +34,7 @@
  *
  * Exposed (browser/worker via root, Node via module.exports):
  *   Game, Projectile, Enemy, Player, Spawner, FloatText, NullView,
- *   seedRNG, resetRNG, seedFx, resetFx, rngCalls, hashState,
+ *   seedRNG, resetRNG, seedFx, resetFx, rngCalls, hashState, mulberry32,
  *   rand, fxrand, clamp, dist2,
  *   SKILL_DEFS, nodeCost, SKILL_CATS, ALL_CATS, ENEMY_TYPES, HUES,
  *   TOOLS, TOOL_BY_ID, VIEW_W, VIEW_H, WIN_THRESHOLD, TAU, SIM_VERSION
@@ -1255,7 +1255,7 @@ function hashState(game) {
 // ---------- exports (browser window / worker self / Node module) ----------
 const api = {
   Game, Projectile, Enemy, Player, Spawner, FloatText, NullView, EntityPool,
-  seedRNG, resetRNG, seedFx, resetFx, rngCalls, hashState,
+  seedRNG, resetRNG, seedFx, resetFx, rngCalls, hashState, mulberry32,
   rand, fxrand, clamp, dist2,
   SKILL_DEFS, nodeCost, SKILL_CATS, ALL_CATS, ENEMY_TYPES, HUES,
   TOOLS, TOOL_BY_ID, WEAPON_DEFS,

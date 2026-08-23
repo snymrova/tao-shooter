@@ -41,9 +41,18 @@
     shopSafeDist: 220,   // px: nearest enemy must be at least this far away
 
     // skill knob (0..1): simulates weaker/stronger players for DDA regression
-    // testing. Scales dodge/repel strength; below 0.4 the bot stops dashing.
-    // 1.0 = full ability (default). Deterministic — safe for seeded batches.
+    // testing. Degrades ABILITY, not intent: aim error (seeded jitter),
+    // reaction latency (decision hold), and below 0.4 the bot stops dashing.
+    // It does NOT scale the threat-steering weights — that modeled cowardice,
+    // not skill: a low-skill bot's shrunken threat field dropped under the
+    // 0.15 goal-pull gate, so it beelined to anchors with perfect aim and won
+    // FASTER than skill=1 (17:44 sweep: surv 0.97 and avgInt ~0.88 at every
+    // skill). 1.0 = full ability (default), byte-identical to the old bot.
+    // Jitter draws from a per-run seeded stream — safe for seeded batches.
     skill: 1.0,
+    aimJitter: 0.35,      // rad: max angular aim error at skill=0, scaled by (1-skill)
+    aimJitterTicks: 6,    // frames a drawn aim error is held (~100ms hand-correction cadence)
+    reactionTicksMax: 12, // frames of decision hold at skill=0 (~200ms worst-case reaction)
 
     // weapon knob: null = situational auto-switching; 0-3 pins one weapon for
     // per-weapon balance batches. Deterministic — safe for seeded batches.
@@ -110,6 +119,11 @@
       this._path = null;           // cached A* waypoints [[wx,wy],...] (player -> goal)
       this._pathGoal = null;       // goal tile [col,row] the cached path targets
       this._pathTick = 0;          // frames until the next allowed repath
+      this._jrng = null;           // seeded PRNG for aim jitter (own stream, never the sim's)
+      this._jrngSeed = null;       // run seed _jrng was built from (reseed on change)
+      this._aimErr = 0;            // current held aim error (rad)
+      this._aimErrTick = 0;        // frames until a new aim error is drawn
+      this._reactTick = 0;         // frames until the next decision recompute
       this.onFrame = null;         // optional hook (harness sets it for telemetry)
     }
 
@@ -136,7 +150,17 @@
       this._actedState = null;
       this._shopTimer = (this._shopTimer || 0) + dt;
       this._estimateVelocities(game, dt);
-      this._control(game, dt);
+      // Reaction latency: a weaker player holds their last decision (keys /
+      // aim / firing persist on game.input) for a few frames before reacting
+      // to what changed. skill=1 -> hold 0 -> _control every frame, unchanged.
+      const sk = this.cfg.skill == null ? 1 : this.cfg.skill;
+      const hold = Math.round((1 - sk) * this.cfg.reactionTicksMax);
+      if (hold > 0 && --this._reactTick > 0) {
+        // stale-input frame: late reaction to new bullets/contacts by design
+      } else {
+        this._reactTick = hold;
+        this._control(game, dt);
+      }
       this._terraform(game);
       if (this.onFrame) this.onFrame(game, dt);
     }
@@ -176,6 +200,11 @@
         this._path = null;
         this._pathGoal = null;
         this._pathTick = 0;
+        this._jrng = null;        // reseed from the new run's seed on first use
+        this._jrngSeed = null;
+        this._aimErr = 0;
+        this._aimErrTick = 0;
+        this._reactTick = 0;
         game.startRun();
       } else if (st === 'tree') {
         this._buySkills(game);
@@ -228,13 +257,26 @@
       }
     }
 
+    // -------- seeded jitter stream (aim error) --------
+    // Own mulberry32 stream derived from the run seed (xor'd so it never
+    // mirrors the sim's sequence). Deterministic per seed+skill, and drawing
+    // from it cannot desync replays: the sim RNG call counter never moves.
+    _jitterRand(game) {
+      const seed = ((game._seed == null ? 1 : game._seed) ^ 0x9e3779b9) >>> 0;
+      if (!this._jrng || this._jrngSeed !== seed) {
+        this._jrngSeed = seed;
+        this._jrng = root.mulberry32 ? root.mulberry32(seed) : Math.random;
+      }
+      return this._jrng();
+    }
+
     // -------- the actual playing-state control --------
     _control(game, dt) {
       const p = game.player;
       const input = game.input;
       const cfg = this.cfg;
 
-      const sk = cfg.skill == null ? 1 : cfg.skill;  // ability multiplier (DDA testing)
+      const sk = cfg.skill == null ? 1 : cfg.skill;  // ability knob: aim jitter + dash gate here (latency lives in tick)
       const anchor = this._nearestAnchor(game, p);   // siege objective (may be null)
       let ax = 0, ay = 0;           // accumulated steering (desired velocity dir)
       let imminent = false;         // a hit is about to land → consider dash
@@ -257,8 +299,8 @@
         if (perpD < 0.001) { perpx = -vny; perpy = vnx; } // dead-on: pick a side
         const pn = len(perpx, perpy) || 1;
         const w = (1 - perpD / margin) * (1 - tHit / cfg.bulletLookahead);
-        ax += (perpx / pn) * w * cfg.wBullet * sk;
-        ay += (perpy / pn) * w * cfg.wBullet * sk;
+        ax += (perpx / pn) * w * cfg.wBullet;
+        ay += (perpy / pn) * w * cfg.wBullet;
         if (tHit < cfg.dashBulletTime && perpD < p.r + s.r + 6) {
           imminent = true; dodgeX += perpx / pn; dodgeY += perpy / pn;
         }
@@ -270,8 +312,8 @@
         const d = len(dx, dy) || 1;
         if (d > cfg.enemyRange) continue;
         const w = (1 - d / cfg.enemyRange) * (e.ai === 'ranged' ? 0.6 : 1.0);
-        ax += (dx / d) * w * cfg.wEnemy * sk;
-        ay += (dy / d) * w * cfg.wEnemy * sk;
+        ax += (dx / d) * w * cfg.wEnemy;
+        ay += (dy / d) * w * cfg.wEnemy;
         const contact = e.r + p.r + cfg.dashEnemyPad;
         if (d < contact && e.ai !== 'ranged') {
           imminent = true; dodgeX += dx / d; dodgeY += dy / d;
@@ -305,8 +347,8 @@
               // push away from the hazard
               const dist = Math.hypot(sx - p.x, sy - p.y) || 1;
               const danger = effect.solid ? 2 : (effect.hpDrain > 10 ? 1.5 : 0.8);
-              ax -= (Math.cos(angle)) * danger * cfg.wTerrain * sk;
-              ay -= (Math.sin(angle)) * danger * cfg.wTerrain * sk;
+              ax -= (Math.cos(angle)) * danger * cfg.wTerrain;
+              ay -= (Math.sin(angle)) * danger * cfg.wTerrain;
             }
           }
         }
@@ -375,6 +417,25 @@
         input.firing = true;
       } else {
         input.firing = false;
+      }
+
+      // Aim error: a weaker player tracks imperfectly. Rotate the aim point
+      // around the player by a held angular error, redrawn on a hand-correction
+      // cadence (per-frame white noise would average out at fire-rate sampling).
+      // Draws come from the bot's own seeded stream — the sim RNG is never
+      // touched, so recorded inputs stay the replay source of truth. skill=1
+      // -> errMax 0 -> no draw, no rotation: byte-identical to the old bot.
+      const errMax = (1 - sk) * cfg.aimJitter;
+      if (input.firing && errMax > 0) {
+        if (--this._aimErrTick <= 0) {
+          this._aimErrTick = cfg.aimJitterTicks;
+          this._aimErr = (this._jitterRand(game) * 2 - 1) * errMax;
+        }
+        const jdx = input.mouseX - p.x, jdy = input.mouseY - p.y;
+        const jd = len(jdx, jdy) || 1;
+        const ja = Math.atan2(jdy, jdx) + this._aimErr;
+        input.mouseX = p.x + Math.cos(ja) * jd;
+        input.mouseY = p.y + Math.sin(ja) * jd;
       }
 
       // -------- weapon choice (deterministic, situational) --------
