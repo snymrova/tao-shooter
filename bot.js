@@ -79,6 +79,18 @@
     anchorEnemyFree: 420,   // px: only siege when no enemy is closer than this
     wAnchor: 0.30,          // pull toward the nearest anchor when nothing is urgent
     anchorHpFloor: 0.35,    // hp fraction below which the bot stops advancing
+
+    // A* pathfinding for goal seeking (anchors / exploration targets). The
+    // potential field stays in charge of dynamic threats; A* only decides the
+    // direction of the calm-state goal pull, so the bot routes around obsidian
+    // pockets and lava fields instead of pressing into them.
+    pathfind: true,         // master switch (false = straight-line pull, old behavior)
+    repathTicks: 30,        // frames between repaths (~0.5s; terrain mutates under chain reactions)
+    pathDrainCost: 0.12,    // route cost per hp/s of tile drain (lava ≈ 3.5x grass)
+    pathMaxExpand: 8000,    // A* node budget (grid is 100x66 = 6600 tiles)
+    waypointReach: 30,      // px: within this of the path's end -> steer at the true goal
+    waypointLost: 200,      // px off the whole path that means we drifted — repath
+    pathLookahead: 2,       // path nodes ahead of our closest node to steer at
   };
 
   function len(x, y) { return Math.hypot(x, y); }
@@ -95,6 +107,9 @@
       this._exploreTarget = null;  // world pos of nearest corruption (cached scan)
       this._exploreTick = 0;       // frames until the next exploration scan
       this._visitedSectors = new Set(); // coarse map sectors fully swept by sight
+      this._path = null;           // cached A* waypoints [[wx,wy],...] (player -> goal)
+      this._pathGoal = null;       // goal tile [col,row] the cached path targets
+      this._pathTick = 0;          // frames until the next allowed repath
       this.onFrame = null;         // optional hook (harness sets it for telemetry)
     }
 
@@ -158,6 +173,9 @@
         this._exploreTarget = null;
         this._exploreTick = 0;
         this._visitedSectors.clear();
+        this._path = null;
+        this._pathGoal = null;
+        this._pathTick = 0;
         game.startRun();
       } else if (st === 'tree') {
         this._buySkills(game);
@@ -311,9 +329,13 @@
         const gx = goal ? goal.wx : scent ? scent[0] : null;
         const gy = goal ? goal.wy : scent ? scent[1] : null;
         if (gx != null) {
-          const d = len(gx - p.x, gy - p.y) || 1;
-          ax += ((gx - p.x) / d) * cfg.wAnchor;
-          ay += ((gy - p.y) / d) * cfg.wAnchor;
+          // Route the goal pull through A* so obsidian pockets and lava fields
+          // are walked around, not pressed into (the reactive field slides
+          // along walls but can pin in concave pockets).
+          const [sx, sy] = this._steerPoint(game, p, gx, gy);
+          const d = len(sx - p.x, sy - p.y) || 1;
+          ax += ((sx - p.x) / d) * cfg.wAnchor;
+          ay += ((sy - p.y) / d) * cfg.wAnchor;
         } else {
           ax += clamp11((ww / 2 - p.x) / (ww / 2)) * cfg.wCenter;
           ay += clamp11((wh / 2 - p.y) / (wh / 2)) * cfg.wCenter;
@@ -493,6 +515,187 @@
 
       if (!this._exploreTarget) this._exploreTarget = anyTarget;
       return this._exploreTarget;
+    }
+
+    // -------- A* goal routing --------
+    // World point to steer toward for the goal (gx,gy): the next waypoint of a
+    // cached A* path over the tile grid, or the goal itself when pathing is
+    // off, unnecessary, or fails. Deterministic — pure function of the grid
+    // with fixed scan order and tie-breaking, safe for seeded batches. The
+    // cache repaths on a fixed cadence (terrain mutates under chain reactions
+    // and purification) and immediately when the goal moves to another tile.
+    _steerPoint(game, p, gx, gy) {
+      const cfg = this.cfg;
+      const w = game.world;
+      if (!cfg.pathfind || !w || !w.getTile) return [gx, gy];
+
+      const goal = this._passableNear(w, w.coordToTile(gx, gy));
+      if (!goal) return [gx, gy];
+
+      // Repath on cadence or goal change only — NOT on a null (failed) path,
+      // or an unreachable goal would re-flood the whole grid every calm frame.
+      // Failure falls through to the direct pull until the next cadence tick.
+      const stale = --this._pathTick <= 0;
+      const moved = !this._pathGoal || this._pathGoal[0] !== goal[0] || this._pathGoal[1] !== goal[1];
+      if (stale || moved) {
+        this._pathTick = cfg.repathTicks;
+        this._pathGoal = goal;
+        const [pc, pr] = w.coordToTile(p.x, p.y);
+        this._path = this._astar(w, pc, pr, goal[0], goal[1]);
+      }
+
+      const path = this._path;
+      if (!path || path.length === 0) return [gx, gy];
+      // Steer at a node a couple of tiles AHEAD of wherever we are along the
+      // path. Stateless follow: combat constantly shoves the bot off-line, and
+      // a consume-when-reached scheme left missed waypoints pulling it
+      // backward (first batch with it: timeouts 1/20 -> 7/20 at skill=1).
+      let ni = 0, nd = Infinity;
+      for (let i = 0; i < path.length; i++) {
+        const d = len(path[i][0] - p.x, path[i][1] - p.y);
+        if (d < nd) { nd = d; ni = i; }
+      }
+      if (nd > cfg.waypointLost) this._pathTick = 0; // drifted off the path — repath
+      const j = Math.min(ni + cfg.pathLookahead, path.length - 1);
+      if (j === ni && nd < cfg.waypointReach) return [gx, gy]; // path end reached
+      return path[j];
+    }
+
+    // The goal tile itself, or the nearest passable tile within a small ring
+    // when it is blocked (e.g. an explore point on freshly reacted obsidian).
+    // null = no passable tile nearby; caller falls back to the direct pull.
+    _passableNear(w, ct) {
+      const fx = root.TERRAIN_EFFECTS || {};
+      const open = (c, r) => {
+        if (!w.inBounds(c, r)) return false;
+        const e = fx[w.getTile(c, r)];
+        return !e || (!e.solid && e.hpDrain < 999);
+      };
+      const cl = (v, hi) => (v < 0 ? 0 : v > hi ? hi : v);
+      const c0 = cl(ct[0], w.cols - 1), r0 = cl(ct[1], w.rows - 1);
+      if (open(c0, r0)) return [c0, r0];
+      for (let R = 1; R <= 3; R++) {
+        for (let dr = -R; dr <= R; dr++) {
+          for (let dc = -R; dc <= R; dc++) {
+            if (Math.max(Math.abs(dc), Math.abs(dr)) !== R) continue; // ring only
+            if (open(c0 + dc, r0 + dr)) return [c0 + dc, r0 + dr];
+          }
+        }
+      }
+      return null;
+    }
+
+    // A* over the tile grid. 8-way movement without corner cutting (a diagonal
+    // needs both orthogonal neighbours passable — matches the axis-separated
+    // slide in sim.moveEntity, which cannot squeeze through a solid corner).
+    // Per-tile step cost is derived from TERRAIN_EFFECTS: slow tiles cost more
+    // to cross and draining tiles add pathDrainCost per hp/s, so lava is a
+    // last resort (~3.5x grass) without ever being a wall — the goal itself
+    // usually sits on corruption. Solid tiles and VOID are impassable; a start
+    // tile that is itself solid (reaction fired underfoot) may still be left.
+    // Returns waypoints as world-space tile centers, start tile excluded, or
+    // null when no route exists within the node budget.
+    _astar(w, sc, sr, gc, gr) {
+      const cfg = this.cfg;
+      const fx = root.TERRAIN_EFFECTS || {};
+      const cols = w.cols, rows = w.rows, n = cols * rows;
+      if (sc < 0 || sc >= cols || sr < 0 || sr >= rows) return null;
+      const blockedAt = (c, r) => {
+        const e = fx[w.getTile(c, r)];
+        return !!e && (e.solid || e.hpDrain >= 999);
+      };
+      const T = root.TILE || { CORRUPTION: 3 };
+      const costAt = (c, r) => {
+        const t = w.getTile(c, r);
+        const e = fx[t];
+        if (!e) return 1;
+        // Corruption is exempt from the drain penalty: it is the OBJECTIVE
+        // terrain (anchors sit at the center of corruption discs, and the bot
+        // purifies as it walks). Penalizing it made A* skirt the very fields
+        // the bot exists to push into. Lava keeps the full penalty — pure
+        // hazard, ~3.5x grass — without ever being a wall.
+        const drain = t === T.CORRUPTION ? 0 : e.hpDrain;
+        return 1 / (e.speedMul || 1) + drain * cfg.pathDrainCost;
+      };
+      const SQRT2 = Math.SQRT2;
+      // octile distance with unit step cost (grass) — admissible
+      const oct = (c, r) => {
+        const dc = Math.abs(c - gc), dr = Math.abs(r - gr);
+        return dc > dr ? dc - dr + SQRT2 * dr : dr - dc + SQRT2 * dc;
+      };
+
+      const g = new Float64Array(n).fill(Infinity);
+      const parent = new Int32Array(n).fill(-1);
+      const state = new Uint8Array(n); // 0 unseen, 1 open, 2 closed
+      // binary min-heap of [f, seq, node]; seq breaks f-ties by insertion
+      // order so the expansion order (and thus the path) is deterministic
+      const heap = [];
+      let seq = 0;
+      const lt = (a, b) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+      const hpush = (f, node) => {
+        heap.push([f, seq++, node]);
+        let i = heap.length - 1;
+        while (i > 0) {
+          const par = (i - 1) >> 1;
+          if (!lt(heap[i], heap[par])) break;
+          const t = heap[i]; heap[i] = heap[par]; heap[par] = t; i = par;
+        }
+      };
+      const hpop = () => {
+        const top = heap[0], last = heap.pop();
+        if (heap.length) {
+          heap[0] = last;
+          let i = 0;
+          for (;;) {
+            const l = i * 2 + 1, r = l + 1;
+            let m = i;
+            if (l < heap.length && lt(heap[l], heap[m])) m = l;
+            if (r < heap.length && lt(heap[r], heap[m])) m = r;
+            if (m === i) break;
+            const t = heap[i]; heap[i] = heap[m]; heap[m] = t;
+            i = m;
+          }
+        }
+        return top;
+      };
+
+      const OFF = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+      const start = sc + sr * cols, target = gc + gr * cols;
+      g[start] = 0;
+      hpush(oct(sc, sr), start);
+      let expanded = 0;
+      while (heap.length) {
+        const node = hpop()[2];
+        if (state[node] === 2) continue; // stale duplicate entry
+        state[node] = 2;
+        if (node === target) break;
+        if (++expanded > cfg.pathMaxExpand) return null;
+        const c = node % cols, r = (node / cols) | 0;
+        for (let k = 0; k < 8; k++) {
+          const dc = OFF[k][0], dr = OFF[k][1];
+          const nc = c + dc, nr = r + dr;
+          if (nc < 0 || nc >= cols || nr < 0 || nr >= rows) continue;
+          if (blockedAt(nc, nr)) continue;
+          if (dc !== 0 && dr !== 0 && (blockedAt(nc, r) || blockedAt(c, nr))) continue;
+          const ni = nc + nr * cols;
+          if (state[ni] === 2) continue;
+          const ng = g[node] + costAt(nc, nr) * (dc !== 0 && dr !== 0 ? SQRT2 : 1);
+          if (ng < g[ni]) {
+            g[ni] = ng;
+            parent[ni] = node;
+            state[ni] = 1;
+            hpush(ng + oct(nc, nr), ni);
+          }
+        }
+      }
+      if (state[target] !== 2) return null;
+      const out = [];
+      for (let node = target; node !== -1; node = parent[node]) {
+        out.push(w.tileToWorld(node % cols, (node / cols) | 0));
+      }
+      out.pop();     // the start tile — we are standing on it
+      out.reverse();
+      return out;
     }
 
     // -------- terraforming pass (runs after _control, may claim the frame) --------

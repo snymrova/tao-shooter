@@ -50,19 +50,28 @@
 - **Where to start:** A WebGLRenderer class taking pool.alive() entities, projecting x/y
   through the camera ortho matrix
 
-### Bot terrain-aware pathfinding
-- **What:** Bot navigates the tile grid avoiding water/lava, preferring clean terrain.
-  Currently uses potential-field steering with wall + hazard repulsion.
-- **Why:** Solid tiles are now real collision, so a purely reactive steerer can get pinned
-  in a concave obsidian pocket. A* on the tile grid with per-terrain movement cost is the
-  obvious upgrade.
-- **Where to start:** `bot.js` `_control()` — a pathfinding layer that sets the steering
-  target from an A* result, falling back to the potential field for dynamic obstacles
+### ~~Bot terrain-aware pathfinding~~ — RESOLVED 2026-08-23 (A* goal routing)
+- **Fix:** `bot.js` `_astar` — A* on the tile grid (8-way, no corner cutting,
+  matching the sim's axis-separated slide) feeding the calm-state goal pull via
+  `_steerPoint`; the potential field keeps handling dynamic threats. Per-tile
+  cost from TERRAIN_EFFECTS: 1/speedMul + hpDrain·pathDrainCost, with
+  CORRUPTION exempt from the drain term (it is the objective terrain — anchors
+  sit at the center of corruption discs; penalizing it made A* skirt the very
+  fields the bot must push into). Lava ≈ 3.5x grass, never a wall. Stateless
+  path follow (nearest node + 2-node lookahead — consume-based following
+  pulled the bot backward whenever combat shoved it past a waypoint). Repath
+  at 2Hz / goal change; failed paths fall back to the direct pull.
+- **Result (balance-log.md 17:44):** skill=1 18/20 wins, 0 timeouts, median
+  103.2s (was 18/20, median 106.1s, 1 timeout). Baseline's two failures both
+  convert: seed 16's unreachable-anchor timeout → 103.2s win, seed 18's death
+  → win. 11/20 seeds substantially faster (e.g. 157.9→69.6, 209.4→79.2).
+- **War story:** the first two batches with A* were a massive regression
+  (timeouts 1/20 → 7-9/20) traced to the heap's sift-down missing `i = m` —
+  it swapped once and stopped, so hpop returned non-minimal entries and A*
+  produced deterministic 300+-node walkabouts for 9-tile goals.
 
-### Version control
-- **What:** The project is not a git repository.
-- **Why:** ~4.2k lines with no history. `git init` + a `.gitignore` covering
-  `.playwright-mcp/`, `*.png` capture artifacts and `node_modules/`.
+### ~~Version control~~ — RESOLVED 2026-08-23
+- The project is a git repository since `84de262` (initial commit at shield v7).
 
 ### ~~Telemetry batch isolation~~ — RESOLVED 2026-08-23
 - `harness.batch` now calls `Telemetry.reset()` before starting, so a live run
