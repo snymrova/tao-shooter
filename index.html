@@ -1,0 +1,930 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tao Shooter — Hell's Paradise Descent</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    --bg: #0a0a0f;
+    --panel: #111118;
+    --ink: #e0d5c1;
+    --ink-dim: #8a8273;
+    --ember1: #8b4513;
+    --ember2: #a0522d;
+    --ember-edge: #c4833a;
+    --yin: #4fd6ff;
+    --yang: #ffb454;
+  }
+  html, body { height: 100%; width: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  /* The playfield fills the window. The camera view size is therefore a
+     RUNTIME value (Shell.viewW/viewH) — it is not VIEW_W/VIEW_H, which stay
+     fixed constants because the sim must not depend on anyone's window size. */
+  #app {
+    position: fixed; inset: 0;
+    background: var(--panel);
+    overflow: hidden;
+  }
+  #game { display: block; width: 100%; height: 100%; }
+
+  /* ---- Overlay screens ---- */
+  .screen {
+    display: none;
+    position: absolute; inset: 0;
+    flex-direction: column;
+    align-items: center;
+    /* `safe center` centres when the content fits and falls back to start when
+       it does not — plain `center` overflows past the top of the scroll box,
+       putting the heading permanently out of reach on short windows. */
+    justify-content: safe center;
+    gap: 2px;
+    padding: clamp(16px, 4vh, 40px) 24px; z-index: 10; text-align: center;
+    background: radial-gradient(ellipse at center, rgba(10,10,15,0.55), rgba(10,10,15,0.92));
+    backdrop-filter: blur(2px);
+  }
+  .screen.active { display: flex; }
+  .screen { overflow-y: auto; overscroll-behavior: contain; }
+  .screen h1 {
+    font-size: clamp(28px, 5vw, 52px); letter-spacing: 6px; text-transform: uppercase;
+    font-weight: 700; margin-bottom: 8px;
+    background: linear-gradient(135deg, var(--yang), var(--ember-edge));
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .screen h2 { font-size: clamp(20px, 3vw, 28px); letter-spacing: 3px; margin-bottom: 10px; color: var(--ink); }
+  .subtitle { color: var(--ink-dim); letter-spacing: 3px; font-size: 13px; text-transform: uppercase; margin-bottom: clamp(10px, 3vh, 28px); }
+  .stat-line { color: var(--ink-dim); font-size: 15px; margin: 4px 0; letter-spacing: 1px; }
+  .stat-line b { color: var(--yang); }
+
+  .btn {
+    background: linear-gradient(135deg, var(--ember1), var(--ember2));
+    color: var(--ink);
+    border: 1px solid var(--ember-edge);
+    padding: 12px 34px; font-size: 15px; cursor: pointer;
+    border-radius: 4px; transition: all 0.15s;
+    text-transform: uppercase; letter-spacing: 3px; margin-top: clamp(10px, 2vh, 18px);
+  }
+  .btn:hover { filter: brightness(1.18); transform: translateY(-1px); }
+  .btn:active { transform: translateY(1px); }
+
+  .controls { color: var(--ink-dim); font-size: 13px; line-height: 1.9; margin-top: 22px; letter-spacing: 1px; }
+  .controls kbd {
+    background: #1c1a22; border: 1px solid #36323c; border-radius: 4px;
+    padding: 1px 7px; color: var(--ink); font-family: inherit; font-size: 12px;
+  }
+
+  /* ---- HUD ---- */
+  #hud {
+    position: absolute; inset: 0; z-index: 5; pointer-events: none;
+    display: none; padding: 14px 18px;
+    font-size: 14px; letter-spacing: 1px;
+  }
+  #hud.active { display: block; }
+  .hud-top { display: flex; justify-content: space-between; align-items: flex-start; }
+  .hud-left { display: flex; flex-direction: column; gap: 8px; }
+  .hpbar-wrap { width: 220px; height: 16px; background: #1c1a22; border: 1px solid #36323c; border-radius: 8px; overflow: hidden; }
+  .hpbar { height: 100%; width: 100%; background: linear-gradient(90deg, #c0392b, #e07a5f); transition: width 0.12s; }
+  .hud-label { color: var(--ink-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 2px; }
+  .hud-right { text-align: right; display: flex; flex-direction: column; gap: 6px; }
+  .tao-count { color: var(--yang); font-size: 20px; font-weight: 700; }
+  .dash-pill { display: inline-block; margin-top: 4px; padding: 2px 10px; border-radius: 10px; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; }
+  .dash-ready { background: rgba(79,214,255,0.16); color: var(--yin); border: 1px solid rgba(79,214,255,0.4); }
+  .dash-cd { background: #1c1a22; color: var(--ink-dim); border: 1px solid #36323c; }
+  .combo-tag {
+    display: none; margin-top: 2px; padding: 3px 12px; border-radius: 10px;
+    font-size: 13px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase;
+    background: rgba(255,143,176,0.14); color: #ff8fb0; border: 1px solid rgba(255,143,176,0.45);
+    transition: transform 0.08s;
+  }
+  .combo-tag.hot { background: rgba(255,90,90,0.20); color: #ff5a5a; border-color: rgba(255,90,90,0.6); }
+
+  /* ---- Skill tree ---- */
+  #treeScreen .tree-head { margin-bottom: clamp(6px, 2vh, 18px); }
+  .tree-tao { color: var(--yang); font-size: 22px; font-weight: 700; letter-spacing: 2px; }
+  .tree-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, 168px); gap: 16px;
+    margin: 6px 0 8px; justify-content: center; max-width: min(1100px, 92vw);
+  }
+  .node {
+    background: #14131a; border: 1px solid #2c2833; border-radius: 8px;
+    padding: 14px 12px; cursor: pointer; transition: all 0.13s;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    position: relative;
+  }
+  .node .glyph { font-size: 30px; line-height: 1; }
+  .node .nm { font-size: 13px; letter-spacing: 1px; color: var(--ink); }
+  .node .desc { font-size: 11px; color: var(--ink-dim); line-height: 1.4; min-height: 28px; }
+  .node .cost { font-size: 12px; color: var(--yang); letter-spacing: 1px; }
+  .node .lvl { position: absolute; top: 8px; right: 10px; font-size: 10px; color: var(--ink-dim); letter-spacing: 1px; }
+  .node.afford:hover { border-color: var(--ember-edge); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(196,131,58,0.12); }
+  .node.locked { opacity: 0.45; cursor: not-allowed; }
+  .node.maxed { border-color: rgba(79,214,255,0.45); }
+  .node.maxed .cost { color: var(--yin); }
+  .tree-hint { color: var(--ink-dim); font-size: 12px; letter-spacing: 1px; margin-top: 4px; }
+  .flash-deny { animation: deny 0.3s; }
+  @keyframes deny { 0%,100%{transform:translateX(0);} 25%{transform:translateX(-5px);} 75%{transform:translateX(5px);} }
+
+  /* ---- run summary (mastery / AMP) ---- */
+  .summary { margin: 14px 0 4px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .mastery-row { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+  .mastery-score { font-size: 46px; font-weight: 800; line-height: 1;
+    background: linear-gradient(135deg, var(--yin), var(--yang));
+    -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .mastery-score span { font-size: 18px; color: var(--ink-dim); -webkit-text-fill-color: var(--ink-dim); }
+  .mastery-rank { font-size: 16px; letter-spacing: 3px; text-transform: uppercase; color: var(--yang); }
+  .mastery-rank em { color: #5fce7a; font-style: normal; font-size: 13px; margin-left: 4px; }
+  .mastery-lbl { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--ink-dim); }
+  .summary-grid { display: grid; grid-template-columns: repeat(4, 86px); gap: 10px; }
+  .summary-grid > div { display: flex; flex-direction: column; align-items: center;
+    background: #14131a; border: 1px solid #2c2833; border-radius: 6px; padding: 8px 4px; }
+  .summary-grid b { color: var(--ink); font-size: 18px; }
+  .summary-grid span { color: var(--ink-dim); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; margin-top: 2px; }
+  .ach { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; max-width: 520px; }
+  .ach-head { width: 100%; text-align: center; color: var(--ink-dim); font-size: 11px;
+    letter-spacing: 2px; text-transform: uppercase; }
+  .ach-pill { background: rgba(95,206,122,0.14); color: #5fce7a; border: 1px solid rgba(95,206,122,0.45);
+    border-radius: 12px; padding: 3px 12px; font-size: 12px; letter-spacing: 1px; }
+  /* skill-tree category dot */
+  .node .cat-dot { position: absolute; top: 9px; left: 10px; width: 7px; height: 7px; border-radius: 50%; }
+
+  /* ---- Resources + Tool bar ---- */
+  .resources { display: flex; gap: 14px; margin-top: 6px; }
+  .res { font-size: 12px; letter-spacing: 1px; }
+  .res b { font-weight: 700; }
+  .res.water { color: #4fa3e0; }
+  .res.biomass { color: #5fce7a; }
+  .res.corrupt { color: #b07ad6; }
+  /* pointer-events:auto — the slots LOOK clickable (they carry a selected
+     state), so they must actually be clickable, not keyboard-only. */
+  .toolbar { display: flex; gap: 6px; position: absolute; bottom: 16px; left: 50%;
+             transform: translateX(-50%); pointer-events: auto; }
+  .tool-slot {
+    width: 68px; height: 52px; background: #14131a; border: 1px solid #2c2833; border-radius: 6px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+    position: relative; font-size: 10px; letter-spacing: 1px; color: var(--ink-dim); transition: all 0.12s;
+    cursor: pointer;
+  }
+  .tool-slot:hover { border-color: #4a4356; color: var(--ink); }
+  .tool-slot.selected { border-color: var(--yang); color: var(--ink); box-shadow: 0 0 10px rgba(255,180,84,0.15); }
+  .tool-slot.unaffordable { opacity: 0.4; }
+  .tool-slot kbd { font-size: 12px; color: var(--ink); background: #1c1a22; border: 1px solid #36323c; border-radius: 3px; padding: 0 5px; }
+  .tool-slot .tool-cd {
+    position: absolute; bottom: 0; left: 0; height: 3px; background: var(--yin); border-radius: 0 0 6px 6px;
+    transition: width 0.1s linear; width: 0;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="game"></canvas>
+  <!-- Minimap -->
+  <canvas id="minimap" width="180" height="119" style="position:absolute;bottom:84px;right:18px;
+    border:1px solid #36323c;border-radius:4px;background:#0c0c12;z-index:6;
+    pointer-events:none;display:none;"></canvas>
+
+  <!-- HUD -->
+  <div id="hud">
+    <div class="hud-top">
+      <div class="hud-left">
+        <div>
+          <div class="hud-label">Vitality</div>
+          <div class="hpbar-wrap"><div class="hpbar" id="hpbar"></div></div>
+        </div>
+        <div class="dash-pill dash-ready" id="dashPill">Dash Ready</div>
+        <div class="dash-pill" id="hudWeapon" style="display:inline-block;">☯ Tao Bolt <kbd style="opacity:0.6;">Q</kbd></div>
+        <div class="combo-tag" id="hudCombo">Combo 0</div>
+        <!-- Resources -->
+        <div class="resources" id="hudResources">
+          <span class="res water">💧 <b id="resWater">100</b></span>
+          <span class="res biomass">🌿 <b id="resBiomass">100</b></span>
+          <span class="res corrupt">☠ <b id="resCorrupt">0</b>%</span>
+        </div>
+      </div>
+      <div class="hud-right">
+        <div>
+          <div class="hud-label">Territory Clean</div>
+          <div id="hudClean" style="font-size:20px;font-weight:700;color:#5fce7a;">0%</div>
+        </div>
+        <div>
+          <div class="hud-label">Corruption</div>
+          <div id="hudCorrupt" style="font-size:18px;font-weight:700;color:#b07ad6;">0%</div>
+        </div>
+        <div>
+          <div class="hud-label">Essence</div>
+          <div class="tao-count" id="hudTao">0</div>
+        </div>
+        <div>
+          <div class="hud-label">AMP</div>
+          <div id="hudApm" style="font-size:18px;font-weight:700;color:var(--yin);">0</div>
+        </div>
+        <div>
+          <div class="hud-label">Anchors</div>
+          <div id="hudAnchors" style="font-size:16px;font-weight:700;color:#e07a5f;">0</div>
+        </div>
+      </div>
+    </div>
+    <!-- Tool bar -->
+    <div class="toolbar" id="toolbar">
+      <div class="tool-slot" data-tool="0"><kbd>1</kbd><span>Water</span><div class="tool-cd"></div></div>
+      <div class="tool-slot" data-tool="1"><kbd>2</kbd><span>Lava</span><div class="tool-cd"></div></div>
+      <div class="tool-slot" data-tool="2"><kbd>3</kbd><span>Purify</span><div class="tool-cd"></div></div>
+      <div class="tool-slot" data-tool="3"><kbd>4</kbd><span>Biomass</span><div class="tool-cd"></div></div>
+      <div class="tool-slot" data-tool="4"><kbd>5</kbd><span>Barrier</span><div class="tool-cd"></div></div>
+      <div class="tool-slot" data-tool="5"><kbd>6</kbd><span>Corrupt</span><div class="tool-cd"></div></div>
+    </div>
+  </div>
+
+  <!-- Title -->
+  <div class="screen active" id="titleScreen">
+    <h1>Tao Shooter</h1>
+    <div class="subtitle">Guardian of the Balance</div>
+    <p style="max-width:520px;color:var(--ink-dim);line-height:1.7;font-size:14px;">
+      Chaos spreads across the land. As the last Tao guardian, wield the elements to
+      terraform the world, contain the corruption, and restore balance.
+      Destroy every <b style="color:#b07ad6">corruption anchor</b> and hold
+      <b style="color:#4fa3e0">70%</b> of the land clean to prevail. Anchors keep re-seeding
+      the blight while they stand, so clearing ground alone will never be enough.
+    </p>
+    <div class="controls">
+      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move &nbsp;·&nbsp;
+      <kbd>Mouse</kbd> aim &nbsp;·&nbsp; <kbd>Click</kbd> / hold to fire &nbsp;·&nbsp;
+      <kbd>Space</kbd> dash<br>
+      <kbd>1</kbd>-<kbd>6</kbd> tools &nbsp;·&nbsp; <kbd>0</kbd> weapon &nbsp;·&nbsp;
+      <kbd>T</kbd> skill tree
+    </div>
+    <button class="btn" id="startBtn">Begin</button>
+    <div class="controls" id="titleBests"></div>
+  </div>
+
+  <!-- Skill tree -->
+  <div class="screen" id="treeScreen">
+    <div class="tree-head">
+      <h2 id="treeTitle">Skill Tree</h2>
+      <div class="tree-tao">☯ <span id="treeTao">0</span> Essence</div>
+    </div>
+    <div class="tree-grid" id="treeGrid"></div>
+    <div class="tree-hint" id="treeHint">Channel Essence into your path. Press <b style="color:#ffb454">T</b> to close.</div>
+    <button class="btn" id="descendBtn">Close ▾</button>
+  </div>
+
+  <!-- Game over -->
+  <div class="screen" id="gameoverScreen">
+    <h1 id="goTitle" style="background:linear-gradient(135deg,#e07a5f,#c0392b);-webkit-background-clip:text;background-clip:text;color:transparent;">Fallen</h1>
+    <div class="subtitle" id="goSubtitle">The island claims another</div>
+    <div class="stat-line">Territory secured <b id="goClean">0</b>% · Essence harvested <b id="goTao">0</b></div>
+    <div class="summary" id="goSummary"></div>
+    <div class="ach" id="goAch"></div>
+    <button class="btn" id="retryBtn">Restart</button>
+  </div>
+
+  <!-- Victory -->
+  <div class="screen" id="victoryScreen">
+    <h1>Balance Restored</h1>
+    <div class="subtitle">The land is cleansed</div>
+    <div class="stat-line">Territory secured <b id="vicPct">0</b>% · Essence harvested <b id="vicTao">0</b></div>
+    <div class="summary" id="vicSummary"></div>
+    <div class="ach" id="vicAch"></div>
+    <button class="btn" id="winBtn">Play Again</button>
+  </div>
+</div>
+
+<!-- DOM-free simulation core (entities, RNG, deterministic step). Must load first:
+     it defines window.Game and the helpers the Shell + modules below depend on. -->
+<script src="sim.js"></script>
+<!-- Tile-grid world (terrain types, world generation, chain reactions). Loads after
+     sim.js so the Game constructor can check for WorldGrid at runtime. Load before
+     the inline Shell script so render() references TILE_COLORS and TILE_SIZE. -->
+<script src="world.js"></script>
+<!-- Render-only juice (particles, banners, vignette) + frame-time governor.
+     Reads the event bus, draws with fxrand — never touches sim state or RNG. -->
+<script src="vfx.js"></script>
+
+<script>
+"use strict";
+/* ============================================================================
+ *  Shell — the browser presentation layer for the DOM-free sim core (sim.js).
+ * ----------------------------------------------------------------------------
+ *  Owns everything the core deliberately does NOT: the canvas, input listeners,
+ *  UI buttons, rendering, the HUD, and the LIVE game loop. It is installed as
+ *  the core's `view`, so state transitions (layer cleared / game over / tree)
+ *  call back into the DOM here.
+ *
+ *  LIVE LOOP — fixed-timestep accumulator (replaces the old variable-dt loop).
+ *  Real frame time is accumulated and drained in constant DT steps so live play
+ *  is bit-identical to headless re-sim (the determinism keystone). Render draws
+ *  the latest sim state; no interpolation in v1.
+ *
+ *     rAF frame ──▶ acc += clamp(realDt, MAX_FRAME)
+ *                   while acc >= DT and steps < MAX_STEPS:
+ *                       core.step(DT)      ← fixed, deterministic
+ *                       acc -= DT
+ *                   render(core) + updateHud(core)   ← fxRand only, never sim RNG
+ * ========================================================================== */
+const DT = 1 / 60;          // fixed simulation timestep (s)
+const MAX_STEPS = 5;        // spiral-of-death guard: cap catch-up steps per frame
+const MAX_FRAME = 0.25;     // clamp huge real gaps (tab backgrounded) before accumulating
+
+class Shell {
+  constructor(game) {
+    this.game = game;
+    this.canvas = document.getElementById('game');
+    this.ctx = this.canvas.getContext('2d');
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.camX = 0; this.camY = 0;
+    // Camera viewport in CSS pixels — whatever the window happens to be. This
+    // is deliberately NOT VIEW_W/VIEW_H: those are fixed sim constants, and
+    // letting the sim see the window size would make a seeded run depend on
+    // the player's monitor.
+    this.viewW = VIEW_W; this.viewH = VIEW_H;
+    this.acc = 0;
+    this._run = false;
+    this._looping = false;
+    this._raf = null;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+    this.bindInput();
+    this.bindUI();
+    this.updateTitleBests(game);
+  }
+
+  resize() {
+    // devicePixelRatio can change when the window moves between monitors.
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = this.canvas.getBoundingClientRect();
+    this.viewW = Math.max(320, Math.round(rect.width));
+    this.viewH = Math.max(240, Math.round(rect.height));
+    this.canvas.width  = Math.round(this.viewW * this.dpr);
+    this.canvas.height = Math.round(this.viewH * this.dpr);
+  }
+
+  // Camera origin in world pixels, clamped to the map. When the window is wider
+  // than the world the axis is centred instead of clamped to 0.
+  updateCamera(game) {
+    const ww = window.WORLD_W || VIEW_W, wh = window.WORLD_H || VIEW_H;
+    this.camX = this.viewW >= ww ? Math.round((ww - this.viewW) / 2)
+              : Math.round(clamp(game.player.x - this.viewW / 2, 0, ww - this.viewW));
+    this.camY = this.viewH >= wh ? Math.round((wh - this.viewH) / 2)
+              : Math.round(clamp(game.player.y - this.viewH / 2, 0, wh - this.viewH));
+  }
+
+  // ---- live loop (accumulator) ----
+  start() {
+    this.game.headless = false;
+    this.game.lastT = performance.now();
+    this.acc = 0;
+    this._run = true;
+    if (!this._looping) { this._looping = true; this.loop(); }
+  }
+  stop() { this._run = false; }
+  loop() {
+    if (!this._run) { this._looping = false; return; }
+    const now = performance.now();
+    let frame = (now - this.game.lastT) / 1000;
+    this.game.lastT = now;
+    if (frame > MAX_FRAME) frame = MAX_FRAME;
+
+    const speed = this.game.stepsPerFrame || 1;
+    if (speed > 1) {
+      // watchable fast-forward (debug): run N fixed steps, ignore accumulator
+      for (let i = 0; i < speed; i++) this.game.step(DT);
+      this.acc = 0;
+    } else {
+      this.acc += frame;
+      let steps = 0;
+      while (this.acc >= DT && steps < MAX_STEPS) { this.game.step(DT); this.acc -= DT; steps++; }
+    }
+
+    // vfx advances on RENDER time (rAF delta), and the same delta feeds the
+    // frame-time governor + telemetry render stats — the guard for step 4.
+    if (this.vfx) this.vfx.tick(frame);
+    if (window.Telemetry && window.Telemetry.renderFrame)
+      window.Telemetry.renderFrame(frame * 1000, this.vfx ? this.vfx.quality : 1);
+
+    this.render(this.game);
+    this.updateHud(this.game);
+    this._raf = requestAnimationFrame(() => this.loop());
+  }
+
+  // ============================== view interface ==============================
+  showScreen(id) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    if (id) document.getElementById(id).classList.add('active');
+    const playing = this.game.state === 'playing';
+    document.getElementById('hud').classList.toggle('active', playing);
+    document.getElementById('toolbar').style.display = playing ? 'flex' : 'none';
+  }
+
+  presentVictory(game) {
+    document.getElementById('vicTao').textContent = game.player.tao;
+    document.getElementById('vicPct').textContent = Math.round(game.cleanPercent * 100);
+    this.showSummary(game, 'vic');
+    this.showScreen('victoryScreen');
+  }
+
+  presentGameOver(game) {
+    const corruptionEnd = game.resources && game.resources.corruptionPct >= 95;
+    const titleEl = document.getElementById('goTitle');
+    const subEl = document.getElementById('goSubtitle');
+    if (corruptionEnd) {
+      if (titleEl) titleEl.textContent = 'Consumed';
+      if (subEl) subEl.textContent = 'The darkness claims everything';
+    } else {
+      if (titleEl) titleEl.textContent = 'Fallen';
+      if (subEl) subEl.textContent = 'The island claims another';
+    }
+    document.getElementById('goClean').textContent = Math.round(game.cleanPercent * 100);
+    document.getElementById('goTao').textContent = game.player.tao;
+    this.showSummary(game, 'go');
+    this.showScreen('gameoverScreen');
+  }
+
+  // deny-flash when a node can't be afforded (core delegates this here)
+  denyNode(el) {
+    if (!el || !el.classList) return;
+    el.classList.remove('flash-deny'); void el.offsetWidth; el.classList.add('flash-deny');
+  }
+
+  // ---- run summary: pull the finished telemetry run, persist bests, render ----
+  showSummary(game, prefix) {
+    const sumEl = document.getElementById(prefix + 'Summary');
+    const achEl = document.getElementById(prefix + 'Ach');
+    const T = window.Telemetry;
+    const run = (T && T.runs && T.runs.length) ? T.runs[T.runs.length - 1] : null;
+    if (!run) { if (sumEl) sumEl.innerHTML = ''; if (achEl) achEl.innerHTML = ''; return; }
+
+    run.bestCombo = game.bestCombo;
+    let res = null;
+    if (window.Store) { res = window.Store.recordRun(run); game.store = res.save; }
+    const prevBest = res ? res.save.lastMastery : 0;
+    const delta = (run.mastery || 0) - prevBest;
+    const acc = Math.round((run.accuracy || 0) * 100);
+    const peak = Math.round((run.botStats && run.botStats.peakEAPM) || 0);
+
+    if (sumEl) {
+      sumEl.innerHTML =
+        '<div class="mastery-row">' +
+          '<div class="mastery-score">' + (run.mastery || 0) + '<span>/100</span></div>' +
+          '<div class="mastery-rank">' + (run.rank || '—') +
+            (delta > 0 ? ' <em>▲' + delta + '</em>' : '') + '</div>' +
+          '<div class="mastery-lbl">Mastery</div>' +
+        '</div>' +
+        '<div class="summary-grid">' +
+          '<div><b>' + acc + '%</b><span>Accuracy</span></div>' +
+          '<div><b>' + peak + '</b><span>Peak AMP</span></div>' +
+          '<div><b>' + game.bestCombo + '</b><span>Best Combo</span></div>' +
+          '<div><b>' + run.kills.total + '</b><span>Kills</span></div>' +
+        '</div>';
+    }
+    if (achEl) {
+      const list = res ? res.newAchievements : [];
+      achEl.innerHTML = list.length
+        ? '<div class="ach-head">Unlocked</div>' +
+          list.map(a => '<span class="ach-pill" title="' + a.desc + '">✦ ' + a.name + '</span>').join('')
+        : '';
+    }
+    this.updateTitleBests(game);
+  }
+
+  updateTitleBests(game) {
+    const el = document.getElementById('titleBests');
+    if (!el || !game.store) return;
+    const s = game.store;
+    if (!s.runs) { el.textContent = ''; return; }
+    el.innerHTML = 'Best Mastery <b style="color:var(--yang)">' + s.bestMastery +
+      '</b> · Peak AMP <b style="color:var(--yin)">' + Math.round(s.peakAPM) +
+      '</b> · Best Territory <b style="color:#5fce7a">' + (s.bestCleanPct || 0) + '%</b>' +
+      ' · Runs <b>' + s.runs + '</b>';
+  }
+
+  // ---- skill tree UI ----
+  renderTree(game) {
+    document.getElementById('treeTitle').textContent = 'Skill Tree';
+    document.getElementById('treeTao').textContent = game.player.tao;
+    const grid = document.getElementById('treeGrid');
+    grid.innerHTML = '';
+    SKILL_DEFS.forEach(def => {
+      const lvl = game.skills[def.id];
+      const maxed = lvl >= def.max;
+      const cost = nodeCost(def, lvl);
+      const afford = !maxed && game.player.tao >= cost;
+      const el = document.createElement('div');
+      el.className = 'node ' + (maxed ? 'maxed' : afford ? 'afford' : 'locked');
+      const dot = SKILL_CATS[def.cat] || '#888';
+      el.innerHTML = `
+        <div class="cat-dot" style="background:${dot}" title="${def.cat}"></div>
+        <div class="lvl">${lvl}/${def.max}</div>
+        <div class="glyph">${def.glyph}</div>
+        <div class="nm">${def.name}</div>
+        <div class="desc">${def.desc}</div>
+        <div class="cost">${maxed ? 'MAX' : '☯ ' + cost}</div>`;
+      el.onclick = () => game.buyNode(def, el);
+      grid.appendChild(el);
+    });
+
+    // diversity dividend hint — rewards spreading across categories
+    const invested = new Set();
+    SKILL_DEFS.forEach(d => { if (game.skills[d.id] > 0) invested.add(d.cat); });
+    const bonus = Math.round(0.06 * Math.max(0, invested.size - 1) * 100);
+    const hint = document.getElementById('treeHint');
+    if (hint) {
+      hint.innerHTML = bonus > 0
+        ? `Diversity dividend: <b style="color:#5fce7a">+${bonus}% damage</b> from ${invested.size} categories — spread your build to grow it.`
+        : 'Tip: investing across <b style="color:#e07a5f">offense</b>, <b style="color:#5fce7a">sustain</b> & <b style="color:#4fd6ff">mobility</b> grants a diversity damage dividend.';
+    }
+  }
+
+  // ---- HUD (live only) ----
+  updateHud(game) {
+    if (game.state !== 'playing') return;
+    const p = game.player;
+    document.getElementById('hpbar').style.width = (p.hp / p.maxHp * 100) + '%';
+    document.getElementById('hudTao').textContent = p.tao;
+    document.getElementById('hudClean').textContent = Math.round(game.cleanPercent * 100) + '%';
+    document.getElementById('hudCorrupt').textContent = Math.round(game.resources.corruptionPct) + '%';
+    if (game.amp) document.getElementById('hudApm').textContent = Math.round(game.amp.eAPM);
+    // anchor count
+    const livingAnchors = game.world ? game.world.livingAnchors() : 0;
+    const totalAnchors = game.world ? game.world.anchors.length : 0;
+    document.getElementById('hudAnchors').textContent = livingAnchors + '/' + totalAnchors;
+    const wdef = window.WEAPON_DEFS ? window.WEAPON_DEFS[game.weapon || 0] : null;
+    if (wdef) document.getElementById('hudWeapon').innerHTML =
+      wdef.glyph + ' ' + wdef.name + ' <kbd style="opacity:0.6;">Q</kbd>';
+    const pill = document.getElementById('dashPill');
+    if (p.dashTimer <= 0) { pill.textContent = 'Dash Ready'; pill.className = 'dash-pill dash-ready'; }
+    else { pill.textContent = 'Dash ' + p.dashTimer.toFixed(1) + 's'; pill.className = 'dash-pill dash-cd'; }
+    const combo = document.getElementById('hudCombo');
+    if (game.combo >= 2) {
+      combo.style.display = 'inline-block';
+      combo.textContent = 'Combo ' + game.combo + '  ×' + game.comboMult.toFixed(2);
+      combo.className = 'combo-tag' + (game.combo >= 8 ? ' hot' : '');
+    } else {
+      combo.style.display = 'none';
+    }
+
+    // tool bar selection + cooldown overlays
+    const slots = document.querySelectorAll('.tool-slot');
+    const currentSlot = game.toolSlot;
+    slots.forEach((el, i) => {
+      el.classList.toggle('selected', i === currentSlot);
+      const cdEl = el.querySelector('.tool-cd');
+      if (cdEl) {
+        const tool = window.TOOLS ? window.TOOLS[i] : null;
+        if (tool) {
+          const c = game.toolCost(tool);
+          el.classList.toggle('unaffordable',
+            game.resources.water < c.water || game.resources.biomass < c.biomass);
+        }
+        if (tool && game.toolCd > 0 && i === currentSlot) {
+          cdEl.style.width = (game.toolCd / tool.cooldown * 100) + '%';
+        } else {
+          cdEl.style.width = '0';
+        }
+      }
+    });
+
+    // resource readouts
+    const r = game.resources || {};
+    const rw = document.getElementById('resWater');
+    const rb = document.getElementById('resBiomass');
+    const rc = document.getElementById('resCorrupt');
+    if (rw) rw.textContent = Math.round(r.water || 0);
+    if (rb) rb.textContent = Math.round(r.biomass || 0);
+    if (rc) rc.textContent = Math.round(r.corruptionPct || 0);
+  }
+
+  // ---- render (fxrand for shake — NEVER the sim RNG) ----
+  render(game) {
+    const ctx = this.ctx;
+    // One transform for the whole frame: CSS pixels -> device pixels. Nothing
+    // is stretched to a fixed 960x640 any more, so the world keeps its aspect
+    // ratio at every window size and a wider window simply SEES more of it.
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, this.viewW, this.viewH);
+
+    const ww = window.WORLD_W || VIEW_W;
+    const wh = window.WORLD_H || VIEW_H;
+    this.updateCamera(game);
+
+    let ox = 0, oy = 0;
+    if (game.shake > 0) { ox = window.fxrand(-game.shake, game.shake); oy = window.fxrand(-game.shake, game.shake); }
+    ctx.save();
+    // camera transform: offset by camera position (negated) plus screen shake
+    ctx.translate(ox - this.camX, oy - this.camY);
+
+    // world background
+    ctx.fillStyle = '#0c0c12';
+    ctx.fillRect(-20, -20, ww + 40, wh + 40);
+
+    // draw tile grid
+    this.drawWorldTiles(ctx, game);
+    // out-of-world void, so a window larger than the map reads as an edge
+    ctx.fillStyle = '#08080c';
+    if (this.camX < 0) ctx.fillRect(this.camX - 4, this.camY - 4, -this.camX + 4, this.viewH + 8);
+    if (this.camY < 0) ctx.fillRect(this.camX - 4, this.camY - 4, this.viewW + 8, -this.camY + 4);
+
+    // entities
+    if (game.state === 'playing' || game.state === 'tree' || game.state === 'gameover') {
+      for (const f of game.floats) f.draw(ctx);
+      for (const s of game.shots) s.draw(ctx);
+      for (const s of game.enemyShots) s.draw(ctx);
+      for (const e of game.enemies) e.draw(ctx);
+      if (game.state === 'playing') game.player.draw(ctx);
+    }
+
+    if (this.vfx) this.vfx.drawWorld(ctx);
+
+    // placement preview
+    this.drawPlacementPreview(ctx, game);
+
+    // ---- corruption anchors ----
+    this.drawAnchors(ctx, game);
+
+    ctx.restore();
+
+    // ---- minimap (screen-space, after camera pop) ----
+    this.drawMinimap(game);
+
+    // damage vignette + event banners (screen-space)
+    if (this.vfx) this.vfx.drawScreen(ctx, this.viewW, this.viewH);
+
+    // vignette frame (screen-space, drawn after the camera transform is popped)
+    ctx.strokeStyle = 'rgba(196,131,58,0.12)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(6, 6, this.viewW - 12, this.viewH - 12);
+  }
+
+  // Render visible terrain tiles (frustum-culled, world-space)
+  drawWorldTiles(ctx, game) {
+    if (!game.world || !game.world.getVisibleTiles) return;
+    const ts = window.TILE_SIZE || 48;
+    const colors = window.TILE_COLORS || {};
+    const visible = game.world.getVisibleTiles(this.camX, this.camY, this.viewW, this.viewH);
+    for (const tile of visible) {
+      ctx.fillStyle = colors[tile.type] || '#1a2e1a';
+      ctx.fillRect(tile.x, tile.y, ts, ts);
+    }
+    // Grid lines as one batched path instead of a strokeRect per tile — at a
+    // full-window viewport that is several thousand stroke calls a frame.
+    const c0 = Math.max(0, Math.floor(this.camX / ts));
+    const r0 = Math.max(0, Math.floor(this.camY / ts));
+    const c1 = Math.min(game.world.cols, Math.ceil((this.camX + this.viewW) / ts));
+    const r1 = Math.min(game.world.rows, Math.ceil((this.camY + this.viewH) / ts));
+    ctx.beginPath();
+    for (let c = c0; c <= c1; c++) { ctx.moveTo(c * ts, r0 * ts); ctx.lineTo(c * ts, r1 * ts); }
+    for (let r = r0; r <= r1; r++) { ctx.moveTo(c0 * ts, r * ts); ctx.lineTo(c1 * ts, r * ts); }
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+    ctx.lineWidth = 0.5;
+    ctx.stroke();
+  }
+
+  // Placement preview highlight on the tile under the cursor
+  drawPlacementPreview(ctx, game) {
+    if (game.toolSlot < 0 || !game.world) return;
+    const [col, row] = game.world.coordToTile(game.input.mouseX, game.input.mouseY);
+    if (!game.world.inBounds(col, row)) return;
+    const ts = window.TILE_SIZE || 48;
+    const x = col * ts, y = row * ts;
+    const tool = window.TOOLS ? window.TOOLS[game.toolSlot] : null;
+    const cur = game.world.getTile(col, row);
+    const same = tool && cur === tool.tile && tool.id !== 'corrupt';
+    const afford = tool && (
+      (!tool.cost.water || game.resources.water >= tool.cost.water) &&
+      (!tool.cost.biomass || game.resources.biomass >= tool.cost.biomass) &&
+      (!tool.healthCost || game.player.hp > tool.healthCost)
+    );
+    ctx.save();
+    ctx.fillStyle = same ? 'rgba(255,255,255,0.08)' : afford ? 'rgba(255,180,84,0.18)' : 'rgba(255,90,90,0.15)';
+    ctx.fillRect(x + 1, y + 1, ts - 2, ts - 2);
+    ctx.strokeStyle = same ? 'rgba(255,255,255,0.3)' : afford ? 'rgba(255,180,84,0.5)' : 'rgba(255,90,90,0.4)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x + 1, y + 1, ts - 2, ts - 2);
+    ctx.restore();
+  }
+
+  // Render corruption anchors on the world
+  drawAnchors(ctx, game) {
+    if (!game.world || !game.world.anchors) return;
+    const ts = window.TILE_SIZE || 48;
+    for (const anchor of game.world.anchors) {
+      if (anchor.dead) continue;
+      const [wx, wy] = game.world.tileToWorld(anchor.col, anchor.row);
+      const pulse = Math.sin(game.clock * 3 + anchor.col) * 0.3 + 0.7;
+      const r = 18 + anchor.tier * 6;
+      // outer glow
+      ctx.save();
+      ctx.shadowBlur = 20 + anchor.tier * 8;
+      ctx.shadowColor = anchor.tier >= 3 ? '#ff3050' : anchor.tier >= 2 ? '#b07ad6' : '#6a3a6a';
+      ctx.fillStyle = anchor.tier >= 3 ? 'rgba(255,48,80,' + (0.5 * pulse) + ')'
+                    : anchor.tier >= 2 ? 'rgba(176,122,214,' + (0.4 * pulse) + ')'
+                    : 'rgba(106,58,106,' + (0.4 * pulse) + ')';
+      ctx.beginPath(); ctx.arc(wx, wy, r, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      // shield ring — visible while the surrounding corruption protects the
+      // anchor; a dashed hex-ish arc whose opacity tracks shield strength.
+      // Purify the field around it to drop the ring, then shots land full.
+      const sh = anchor.shield || 0;
+      if (sh > 0.02) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(140,220,255,' + (0.25 + 0.55 * sh) + ')';
+        ctx.lineWidth = 2 + 2 * sh;
+        ctx.setLineDash([8, 6]);
+        ctx.lineDashOffset = -game.clock * 30;
+        ctx.beginPath(); ctx.arc(wx, wy, r + 8, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
+      }
+      // core
+      ctx.fillStyle = '#ffffff';
+      ctx.globalAlpha = 0.6 * pulse;
+      ctx.beginPath(); ctx.arc(wx, wy, r * 0.3, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha = 1;
+      // hp bar
+      if (anchor.hp < anchor.maxHp) {
+        const bw = r * 2;
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.fillRect(wx - bw/2, wy - r - 10, bw, 3);
+        ctx.fillStyle = '#ff5a5a';
+        ctx.fillRect(wx - bw/2, wy - r - 10, bw * (anchor.hp / anchor.maxHp), 3);
+      }
+      // tier label
+      ctx.fillStyle = '#ffffff';
+      ctx.font = 'bold 10px Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('T' + anchor.tier, wx, wy + 4);
+    }
+  }
+
+  // Minimap — low-res world overview
+  drawMinimap(game) {
+    const canvas = document.getElementById('minimap');
+    if (!canvas || game.state !== 'playing') {
+      if (canvas) canvas.style.display = 'none';
+      return;
+    }
+    canvas.style.display = 'block';
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    const ww = window.WORLD_W || 4800;
+    const wh = window.WORLD_H || 3168;
+    const sx = w / ww, sy = h / wh;
+    const colors = window.TILE_COLORS || {};
+    const ts = window.TILE_SIZE || 48;
+    const world = game.world;
+
+    ctx.fillStyle = '#0c0c12';
+    ctx.fillRect(0, 0, w, h);
+
+    if (world) {
+      // Sample every 3rd tile
+      const skip = 3;
+      for (let row = 0; row < world.rows; row += skip) {
+        for (let col = 0; col < world.cols; col += skip) {
+          const type = world.getTile(col, row);
+          ctx.fillStyle = colors[type] || '#1a2e1a';
+          ctx.fillRect(col * ts * sx, row * ts * sy,
+                       ts * sx * skip + 0.5, ts * sy * skip + 0.5);
+        }
+      }
+      // Anchor dots
+      if (world.anchors) {
+        for (const a of world.anchors) {
+          if (a.dead) continue;
+          ctx.fillStyle = '#ff3050';
+          ctx.beginPath();
+          ctx.arc((a.col + 0.5) * ts * sx, (a.row + 0.5) * ts * sy, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // Player dot
+    const px = game.player.x * sx;
+    const py = game.player.y * sy;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(px, py, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Camera viewport rectangle — with a full-window camera it is useful to see
+    // how much of the map you are actually looking at.
+    ctx.strokeStyle = 'rgba(255,180,84,0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(this.camX * sx, this.camY * sy, this.viewW * sx, this.viewH * sy);
+
+    // Border
+    ctx.strokeStyle = '#36323c';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0, 0, w, h);
+  }
+
+  // Single owner of tool selection, shared by the number keys and the toolbar
+  // buttons. Clicking the same slot again drops back to weapon mode.
+  selectTool(slot) {
+    const game = this.game;
+    const next = (slot === game.toolSlot) ? -1 : slot;
+    game.input.toolSlot = next;
+    game.toolSlot = next;
+  }
+
+  // ---- input ----
+  bindInput() {
+    const game = this.game;
+    const shell = this;
+    const setKey = (e, v) => {
+      const k = e.key.toLowerCase();
+      if (k === 'w'||k==='a'||k==='s'||k==='d') { game.input.keys[k]=v; e.preventDefault(); }
+      if (k === ' ') { game.input.keys.space=v; e.preventDefault(); }
+      // T key toggles skill tree
+      if (v && k === 't' && (game.state === 'playing' || game.state === 'tree')) {
+        game.toggleTree(); e.preventDefault();
+      }
+      // tool selection keys (1-6, 0 to deselect)
+      if (v && k >= '0' && k <= '6') {
+        shell.selectTool(k === '0' ? -1 : parseInt(k, 10) - 1);
+        e.preventDefault();
+      }
+      // Q cycles weapons (an input — the replay recorder captures it)
+      if (v && k === 'q' && window.WEAPON_DEFS) {
+        game.input.weaponSlot = ((game.input.weaponSlot || 0) + 1) % window.WEAPON_DEFS.length;
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('keydown', e => setKey(e, true));
+    window.addEventListener('keyup',   e => setKey(e, false));
+
+    // convert screen coords → world coords (camera offset).
+    // The canvas is 1:1 with CSS pixels now, so this is a plain translation.
+    const toWorld = (e) => {
+      const rect = this.canvas.getBoundingClientRect();
+      game.input.mouseX = (e.clientX - rect.left) + this.camX;
+      game.input.mouseY = (e.clientY - rect.top)  + this.camY;
+    };
+    this.canvas.addEventListener('mousemove', toWorld);
+    this.canvas.addEventListener('mousedown', e => {
+      if (e.button === 0) {
+        toWorld(e);
+        // if a tool is selected, fire toolApply; otherwise fire weapon
+        if (game.toolSlot >= 0) {
+          game.input.toolApply = true;
+          game.input.firing = false;
+        } else {
+          game.input.firing = true;
+        }
+      }
+    });
+    window.addEventListener('mouseup',  e => { if (e.button===0) { game.input.firing=false; game.input.toolApply=false; } });
+    this.canvas.addEventListener('contextmenu', e => e.preventDefault());
+  }
+
+  bindUI() {
+    const game = this.game;
+    document.getElementById('startBtn').onclick   = () => game.startRun();
+    document.getElementById('retryBtn').onclick   = () => game.startRun();
+    document.getElementById('winBtn').onclick     = () => game.startRun();
+    document.getElementById('descendBtn').onclick = () => game.closeTree();
+
+    // The tool slots render a `.selected` state, so they read as buttons — they
+    // just had no handler, leaving tools keyboard-only.
+    document.querySelectorAll('.tool-slot').forEach((el) => {
+      el.addEventListener('mousedown', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        this.selectTool(parseInt(el.dataset.tool, 10));
+      });
+    });
+  }
+}
+
+// ---- boot: build the core, attach the Shell as its view, start the live loop ----
+document.addEventListener('DOMContentLoaded', () => {
+  const game = new Game({ headless: false });
+  const shell = new Shell(game);
+  game.view = shell;          // route the core's UI callbacks into the DOM
+  shell.vfx = window.VFX ? window.VFX.create().attach(game) : null;
+  window.game = game;
+  window.shell = shell;
+  shell.start();
+});
+</script>
+
+<!-- Engagement systems + AI player + telemetry.
+     Load order matters: sim → (shell, above) → telemetry → amp/storage/director → bot → harness.
+     amp/director/storage expose window.AMP / window.Director / window.Store,
+     which the Game core (constructed on DOMContentLoaded) wires up if present. -->
+<script src="telemetry.js"></script>
+<script src="amp.js"></script>
+<script src="storage.js"></script>
+<script src="director.js"></script>
+<script src="bot.js"></script>
+<script src="replay.js"></script>
+<script src="harness.js"></script>
+</body>
+</html>

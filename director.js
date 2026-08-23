@@ -1,0 +1,182 @@
+/* ============================================================================
+ * director.js — Adaptive Match Pacing (the flow Director) for Tao Shooter
+ * ----------------------------------------------------------------------------
+ * The ONE system allowed to write difficulty back into gameplay (telemetry and
+ * amp stay read-only observers). It keeps each player in the "flow channel" —
+ * challenge matched to current ability — instead of a fixed per-layer ramp.
+ *
+ * Each frame it reads how the player is doing (HP, nearby threat, combo, how
+ * recently they were hit) and steers a smoothed `intensity` in [0,1]. That maps
+ * to a bounded difficulty vector the game reads when spawning:
+ *
+ *     difficulty = { spawnMin, spawnMax, maxConcurrent, hpScale, speedScale }
+ *
+ * Fairness rules (non-negotiable):
+ *   - hard min/max clamps: DDA can neither trivialize nor brick a run
+ *   - GRACE: when HP is low or the player was just hit, intensity is pulled down
+ *     — never spike difficulty right after a near-death
+ *   - changes are smoothed (rate-limited), never jerky
+ *   - intensity is logged to telemetry samples for audit / replay
+ *
+ * Deterministic: reads only game state (no RNG), so seeded headless runs stay
+ * reproducible. Tune & regression-test via harness.batch() across bot skills.
+ * ========================================================================== */
+(function () {
+  'use strict';
+
+  // Resolve the global root the way sim.js does so this module loads DOM-free in
+  // a Worker (self) and in Node (globalThis) — the headless test suite could not
+  // load it while it referenced `window` directly, which left the one system
+  // allowed to write difficulty back into gameplay with zero test coverage.
+  const root = (typeof window !== 'undefined') ? window
+             : (typeof self !== 'undefined') ? self
+             : (typeof globalThis !== 'undefined') ? globalThis : {};
+
+  const BASE_CONCURRENT = 8;  // baseline concurrent-enemy budget (one owner, not two)
+  const SMOOTH_TAU   = 3.0;   // s: how fast intensity eases toward its target
+  const GRACE_HP     = 0.30;  // below this HP fraction → ease off (anti-frustration)
+  const RECENT_HIT   = 2.5;   // s: window after taking damage where we ease off
+  const THREAT_NEAR  = 170;   // px: enemy this close counts toward threat
+  const SHOT_NEAR    = 90;    // px: enemy bullet this close counts toward threat
+  // --- chaos events (step 3 of the pacing roadmap) ---
+  // Residual saturation after the actuator widening is structural: a healthy
+  // player rides near max intensity. Chaos events SPEND that pressure as
+  // discrete bursts instead of letting it pin the KPI. The Director only
+  // DECIDES (deterministic: state + timers, no RNG); sim.js executes the
+  // spawns because those draw RNG.
+  const CHAOS_INTENSITY  = 0.80;  // intensity above this accumulates heat
+  const CHAOS_ARM        = 5.0;   // s of sustained heat to arm an event
+  const CHAOS_CD         = 22.0;  // s minimum between events
+  const CHAOS_INITIAL_CD = 25.0;  // calm opening: no chaos in the first ~25s
+  const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+  const clamp01 = (v) => clamp(v, 0, 1);
+
+  class Director {
+    constructor() {
+      this.intensity = 0.5;
+      this.target = 0.5;
+      this._recentHit = 0;
+      this._prevHp = 1;
+      this._gameClock = 0;
+      this._escalationBaseline = 0;
+      this._baseConcurrent = BASE_CONCURRENT;
+      this._chaosHeat = 0;
+      this._chaosCd = CHAOS_INITIAL_CD;
+      this._chaosCount = 0;
+      this.pendingChaos = null;
+      this.difficulty = {
+        spawnMin: 0.25, spawnMax: 0.6, maxConcurrent: 7, hpScale: 1, speedScale: 1,
+      };
+    }
+
+    // Call on each new run. Baseline is fixed for single-map zone control.
+    reset() {
+      this.intensity = 0.5;
+      this.target = 0.5;
+      this._recentHit = 0;
+      this._baseConcurrent = BASE_CONCURRENT;   // fixed baseline for zone control
+      this._prevHp = 1;
+      this._gameClock = 0;           // track run duration for escalation
+      this._escalationBaseline = 0;  // slowly increases over time
+      this._chaosHeat = 0;
+      this._chaosCd = CHAOS_INITIAL_CD;
+      this._chaosCount = 0;
+      this.pendingChaos = null;
+      this._apply();
+    }
+
+    update(game, dt) {
+      const p = game.player;
+      const hpFrac = p.maxHp ? p.hp / p.maxHp : 1;
+
+      // time-based escalation: ramps up over 10 minutes
+      this._gameClock += dt;
+      this._escalationBaseline = clamp01(this._gameClock / 600);
+
+      // detect "just got hit" (deterministic; no event needed)
+      if (hpFrac < this._prevHp - 0.0001) this._recentHit = RECENT_HIT;
+      else if (this._recentHit > 0) this._recentHit -= dt;
+      this._prevHp = hpFrac;
+
+      // --- threat in the immediate vicinity ---
+      let near = 0;
+      for (const e of game.enemies) {
+        const dx = e.x - p.x, dy = e.y - p.y;
+        if (dx * dx + dy * dy < THREAT_NEAR * THREAT_NEAR) near += 1;
+      }
+      for (const s of game.enemyShots) {
+        const dx = s.x - p.x, dy = s.y - p.y;
+        if (dx * dx + dy * dy < SHOT_NEAR * SHOT_NEAR) near += 1.5;
+      }
+      const threatNorm = clamp01(near / 6);
+      const comboNorm = clamp01((game.combo || 0) / 12);
+
+      // corruption pressure adds to intensity
+      const corrNorm = game.cleanPercent != null ? clamp01(1 - game.cleanPercent) : 0.3;
+
+      // comfort: high HP + low threat + running combo = coasting → push harder
+      let target = clamp01(hpFrac - threatNorm * 0.5 + comboNorm * 0.2
+                         + this._escalationBaseline * 0.25 + corrNorm * 0.15);
+
+      // --- fairness / grace ---
+      if (hpFrac < GRACE_HP) target = Math.min(target, 0.30);
+      if (this._recentHit > 0) target *= 0.7;
+      this.target = target;
+
+      // smooth (rate-limited) toward target
+      const k = clamp01(dt / SMOOTH_TAU);
+      this.intensity += (target - this.intensity) * k;
+
+      // --- chaos events: sustained high intensity arms a burst ---
+      // Heat only builds OUTSIDE grace (same fairness rules as everything
+      // else): a low-HP or just-hit player never eats a surge. Heat bleeds
+      // off twice as fast as it builds so a brief spike can't arm one.
+      if (this._chaosCd > 0) this._chaosCd -= dt;
+      if (this.intensity > CHAOS_INTENSITY && hpFrac >= GRACE_HP && this._recentHit <= 0) {
+        this._chaosHeat += dt;
+      } else {
+        this._chaosHeat = Math.max(0, this._chaosHeat - dt * 2);
+      }
+      if (!this.pendingChaos && this._chaosCd <= 0 && this._chaosHeat >= CHAOS_ARM) {
+        // deterministic cycle: surge, surge, elite
+        const kind = (this._chaosCount % 3 === 2) ? 'elite' : 'surge';
+        this.pendingChaos = { kind };
+        this._chaosCount++;
+        this._chaosHeat = 0;
+        this._chaosCd = CHAOS_CD;
+      }
+      this._apply();
+    }
+
+    // Sim calls this once per step in its spawn section: returns the pending
+    // chaos event (and clears it) or null. Keeping the handoff explicit means
+    // the Director stays the only difficulty decider while never touching RNG.
+    consumeChaos() {
+      const c = this.pendingChaos;
+      this.pendingChaos = null;
+      return c;
+    }
+
+    _apply() {
+      const f = (this.intensity - 0.5) * 2;   // [-1, 1]
+      const d = this.difficulty;
+      // Actuator ranges widened after batch telemetry showed the Director
+      // pinned at max intensity ~70% of every run (saturation KPI) while peak
+      // enemies sat at exactly the old cap of 12 — it wanted more difficulty
+      // than these ranges could express. Pace comes from count + speed, not HP
+      // sponginess, so hpScale keeps its narrow band.
+      d.spawnMin = clamp(0.25 - f * 0.20, 0.05, 0.50);
+      d.spawnMax = clamp(0.60 - f * 0.45, 0.12, 1.10);
+      if (d.spawnMax < d.spawnMin + 0.05) d.spawnMax = d.spawnMin + 0.05;
+      d.maxConcurrent = Math.round(clamp(this._baseConcurrent + f * 20, 3, this._baseConcurrent + 24));
+      d.hpScale = clamp(1 + f * 0.12, 0.90, 1.15);
+      d.speedScale = clamp(1 + f * 0.22, 0.92, 1.25);
+      d.corruptionSpeed = clamp(0.3 + f * 0.4, 0.2, 1.3);
+      d.escalationLevel = this._escalationBaseline || 0;
+    }
+  }
+
+  const api = { create: () => new Director(), Director };
+  root.Director = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})();

@@ -1,0 +1,510 @@
+/* ============================================================================
+ * bot.js — heuristic AI that plays Tao Shooter AS THE PLAYER
+ * ----------------------------------------------------------------------------
+ * A real-time controller (runs every frame at 60fps). It only ever writes to
+ * game.input (keys / mouseX / mouseY / firing / toolSlot / toolApply) during
+ * play — exactly like a human — and drives the run flow (start / buy skills /
+ * descend / retry) in the menu states by calling the same methods the buttons
+ * call.
+ *
+ * Attach with:  game.controller = new Bot(window.botConfig)
+ * The game loop calls controller.tick(game, dt) before each simulation step.
+ *
+ * Movement is potential-field steering: dodge incoming enemy bullets
+ * (perpendicular escape), repel from nearby enemies and walls, mild center
+ * pull when safe. Aim uses lead prediction; dash is a panic button fired only
+ * when a hit is imminent and the cooldown is ready.
+ * ========================================================================== */
+(function () {
+  'use strict';
+
+  // Resolve the global root the same way sim.js does, so the bot loads DOM-free
+  // in a Worker (self) and in Node (globalThis) — needed for headless golden-token
+  // tests and, later, server-side re-sim. sim.js must load first (it defines the
+  // VIEW_W / SKILL_DEFS / nodeCost globals read below).
+  const root = (typeof window !== 'undefined') ? window
+             : (typeof self !== 'undefined') ? self
+             : (typeof globalThis !== 'undefined') ? globalThis : {};
+  const VIEW_W = root.VIEW_W || 960;
+  const VIEW_H = root.VIEW_H || 640;
+  const PLAYER_BULLET_SPEED = 560;
+
+  const DEFAULTS = {
+    leadAim: true,
+    // Covers every category, including the zone-control nodes, so batch runs
+    // actually exercise the whole tree (and produce a non-zero diversity score).
+    skillPriority: ['vital', 'edge', 'rapid', 'crit', 'twin', 'tan', 'step',
+                    'siphon', 'rebirth', 'purge', 'fortify'],
+    // How often the bot is willing to duck into the skill tree, and how close a
+    // threat has to be before it postpones the visit.
+    shopInterval: 6.0,   // s between tree visits
+    shopSafeDist: 220,   // px: nearest enemy must be at least this far away
+
+    // skill knob (0..1): simulates weaker/stronger players for DDA regression
+    // testing. Scales dodge/repel strength; below 0.4 the bot stops dashing.
+    // 1.0 = full ability (default). Deterministic — safe for seeded batches.
+    skill: 1.0,
+
+    // weapon knob: null = situational auto-switching; 0-3 pins one weapon for
+    // per-weapon balance batches. Deterministic — safe for seeded batches.
+    weaponLock: null,
+
+    // movement weights
+    wBullet: 2.4,
+    wEnemy: 1.5,
+    wWall: 1.1,
+    wTerrain: 1.2,
+    terrainRange: 80,   // px: sample tiles this far around the player
+    wCenter: 0.12,
+
+    // dodge tuning
+    bulletLookahead: 0.6,   // seconds ahead to consider a bullet a threat
+    bulletMargin: 36,       // px miss-distance that counts as a threat
+    enemyRange: 155,        // px within which enemies repel
+    wallMargin: 90,         // px from wall where repulsion ramps up
+    moveThreshold: 0.30,    // |axis| above which a WASD key is pressed
+
+    // dash trigger
+    dashBulletTime: 0.16,   // s-to-impact under which we dash a bullet
+    dashEnemyPad: 12,       // px padding on contact range for dash
+
+    // terraforming + anchor siege (the half of the game that wins it)
+    terraform: true,        // master switch for the tool-using pass
+    tfReach: 4,             // tiles: max purify distance from the player
+    tfWaterFloor: 12,       // water bank needed before expansion purifies
+                            // (self-rescue under the feet ignores the floor)
+    anchorHuntRange: 820,   // px: fire on a living anchor within this range
+    anchorSightRange: 900,  // px: an anchor must come this close to be DISCOVERED
+                            // (human-like: no map omniscience; once seen, remembered)
+    anchorEnemyFree: 420,   // px: only siege when no enemy is closer than this
+    wAnchor: 0.30,          // pull toward the nearest anchor when nothing is urgent
+    anchorHpFloor: 0.35,    // hp fraction below which the bot stops advancing
+  };
+
+  function len(x, y) { return Math.hypot(x, y); }
+  function clamp11(v) { return v < -1 ? -1 : v > 1 ? 1 : v; }
+
+  class Bot {
+    constructor(cfg) {
+      this.cfg = Object.assign({}, DEFAULTS, cfg || {});
+      this._prevPos = new Map();   // enemy instance -> {x,y} (for velocity est.)
+      this._vel = new Map();       // enemy instance -> {vx,vy}
+      this._actedState = null;     // de-dupe menu-state actions
+      this._shopTimer = 0;         // s since the last skill-tree visit
+      this._knownAnchors = new Set(); // anchors discovered by sight this run
+      this._exploreTarget = null;  // world pos of nearest corruption (cached scan)
+      this._exploreTick = 0;       // frames until the next exploration scan
+      this.onFrame = null;         // optional hook (harness sets it for telemetry)
+    }
+
+    setConfig(cfg) { Object.assign(this.cfg, cfg || {}); return this; }
+
+    tick(game, dt) {
+      const st = game.state;
+
+      if (st === 'playing' && this._wantsTree(game, dt)) {
+        // Open the tree the same way a human does — the core method the T key
+        // binds to. Nothing else re-opens it now that runs are a single endless
+        // map, so without this the bot never spent a single point of Essence.
+        game.toggleTree();
+        return;
+      }
+
+      if (game.state !== 'playing') {
+        this._handleMenu(game, st);
+        // release controls so a stale key/fire doesn't leak into next frame
+        game.input.firing = false;
+        game.input.keys.space = false;
+        return;
+      }
+      this._actedState = null;
+      this._shopTimer = (this._shopTimer || 0) + dt;
+      this._estimateVelocities(game, dt);
+      this._control(game, dt);
+      this._terraform(game);
+      if (this.onFrame) this.onFrame(game, dt);
+    }
+
+    // True when it is both worth and safe to duck into the skill tree.
+    _wantsTree(game, dt) {
+      const defs = root.SKILL_DEFS, nodeCost = root.nodeCost;
+      if (!defs || !nodeCost) return false;
+      if ((this._shopTimer || 0) < this.cfg.shopInterval) return false;
+      // affordable, non-maxed node?
+      let affordable = false;
+      for (const d of defs) {
+        const lvl = game.skills[d.id] || 0;
+        if (lvl < d.max && game.player.tao >= nodeCost(d, lvl)) { affordable = true; break; }
+      }
+      if (!affordable) return false;
+      // don't stop to shop with something breathing down our neck
+      const safe2 = this.cfg.shopSafeDist * this.cfg.shopSafeDist;
+      for (const e of game.enemies) {
+        const dx = e.x - game.player.x, dy = e.y - game.player.y;
+        if (dx * dx + dy * dy < safe2) return false;
+      }
+      this._shopTimer = 0;
+      return true;
+    }
+
+    // -------- menu-state flow (title / tree / gameover / victory) --------
+    _handleMenu(game, st) {
+      if (this._actedState === st) return; // act once per entry
+      this._actedState = st;
+      if (st === 'title' || st === 'gameover' || st === 'victory') {
+        // fresh run -> fresh map: forget discovered anchors + exploration cache
+        this._knownAnchors.clear();
+        this._exploreTarget = null;
+        this._exploreTick = 0;
+        game.startRun();
+      } else if (st === 'tree') {
+        this._buySkills(game);
+        game.closeTree(); // close tree and return to play
+      }
+    }
+
+    _buySkills(game) {
+      const defs = root.SKILL_DEFS;
+      const nodeCost = root.nodeCost;
+      if (!defs || !nodeCost) return;
+      const stub = { classList: { add() {}, remove() {} }, offsetWidth: 0 };
+      const byId = {};
+      defs.forEach((d) => (byId[d.id] = d));
+      let bought = true;
+      // greedily buy the highest-priority affordable, non-maxed node until stuck
+      while (bought) {
+        bought = false;
+        for (const id of this.cfg.skillPriority) {
+          const def = byId[id];
+          if (!def) continue;
+          const lvl = game.skills[def.id] || 0;
+          if (lvl >= def.max) continue;
+          const cost = nodeCost(def, lvl);
+          if (game.player.tao < cost) continue;
+          game.buyNode(def, stub); // pre-checked affordable → deny branch never runs
+          bought = true;
+          break; // re-evaluate priority from the top after each purchase
+        }
+      }
+    }
+
+    // -------- per-enemy velocity estimate (object identity persists) --------
+    _estimateVelocities(game, dt) {
+      const cur = new Set();
+      for (const e of game.enemies) {
+        cur.add(e);
+        const prev = this._prevPos.get(e);
+        if (prev && dt > 0) {
+          this._vel.set(e, { vx: (e.x - prev.x) / dt, vy: (e.y - prev.y) / dt });
+          prev.x = e.x; prev.y = e.y;
+        } else {
+          this._prevPos.set(e, { x: e.x, y: e.y });
+          this._vel.set(e, { vx: 0, vy: 0 });
+        }
+      }
+      // drop dead enemies
+      if (this._prevPos.size > cur.size) {
+        for (const e of this._prevPos.keys()) if (!cur.has(e)) { this._prevPos.delete(e); this._vel.delete(e); }
+      }
+    }
+
+    // -------- the actual playing-state control --------
+    _control(game, dt) {
+      const p = game.player;
+      const input = game.input;
+      const cfg = this.cfg;
+
+      const sk = cfg.skill == null ? 1 : cfg.skill;  // ability multiplier (DDA testing)
+      const anchor = this._nearestAnchor(game, p);   // siege objective (may be null)
+      let ax = 0, ay = 0;           // accumulated steering (desired velocity dir)
+      let imminent = false;         // a hit is about to land → consider dash
+      let dodgeX = 0, dodgeY = 0;   // direction we want to dash if imminent
+
+      // 1) dodge enemy bullets (perpendicular escape from collision course)
+      for (const s of game.enemyShots) {
+        const rx = p.x - s.x, ry = p.y - s.y;          // bullet -> player
+        const sp = len(s.vx, s.vy) || 1;
+        const vnx = s.vx / sp, vny = s.vy / sp;
+        const along = rx * vnx + ry * vny;             // distance ahead along path
+        if (along <= 0) continue;                       // bullet moving away
+        const tHit = along / sp;
+        if (tHit > cfg.bulletLookahead) continue;
+        // perpendicular offset of player from the bullet's line
+        let perpx = rx - along * vnx, perpy = ry - along * vny;
+        const perpD = len(perpx, perpy);
+        const margin = p.r + s.r + cfg.bulletMargin;
+        if (perpD >= margin) continue;                  // will miss comfortably
+        if (perpD < 0.001) { perpx = -vny; perpy = vnx; } // dead-on: pick a side
+        const pn = len(perpx, perpy) || 1;
+        const w = (1 - perpD / margin) * (1 - tHit / cfg.bulletLookahead);
+        ax += (perpx / pn) * w * cfg.wBullet * sk;
+        ay += (perpy / pn) * w * cfg.wBullet * sk;
+        if (tHit < cfg.dashBulletTime && perpD < p.r + s.r + 6) {
+          imminent = true; dodgeX += perpx / pn; dodgeY += perpy / pn;
+        }
+      }
+
+      // 2) repel from nearby enemies (chasers weigh more — contact damage)
+      for (const e of game.enemies) {
+        const dx = p.x - e.x, dy = p.y - e.y;
+        const d = len(dx, dy) || 1;
+        if (d > cfg.enemyRange) continue;
+        const w = (1 - d / cfg.enemyRange) * (e.ai === 'ranged' ? 0.6 : 1.0);
+        ax += (dx / d) * w * cfg.wEnemy * sk;
+        ay += (dy / d) * w * cfg.wEnemy * sk;
+        const contact = e.r + p.r + cfg.dashEnemyPad;
+        if (d < contact && e.ai !== 'ranged') {
+          imminent = true; dodgeX += dx / d; dodgeY += dy / d;
+        }
+      }
+
+      // 3) soft wall repulsion (avoid getting cornered — world bounds)
+      const ww = root.WORLD_W || VIEW_W;
+      const wh = root.WORLD_H || VIEW_H;
+      const wm = cfg.wallMargin;
+      if (p.x < wm)            ax += (1 - p.x / wm) * cfg.wWall;
+      if (p.x > ww - wm)       ax -= (1 - (ww - p.x) / wm) * cfg.wWall;
+      if (p.y < wm)            ay += (1 - p.y / wm) * cfg.wWall;
+      if (p.y > wh - wm)       ay -= (1 - (wh - p.y) / wm) * cfg.wWall;
+
+      // 3b) terrain repulsion — avoid hazardous tiles
+      if (cfg.wTerrain > 0 && game.world && game.world.getTile) {
+        const tr = cfg.terrainRange;
+        const ts = root.TILE_SIZE || 48;
+        const fx = root.TERRAIN_EFFECTS || {};
+        const samples = 8;  // sample points in a circle around the player
+        for (let si = 0; si < samples; si++) {
+          const angle = (si / samples) * Math.PI * 2;
+          const sx = p.x + Math.cos(angle) * tr;
+          const sy = p.y + Math.sin(angle) * tr;
+          const [tc, tr2] = game.world.coordToTile(sx, sy);
+          if (game.world.inBounds(tc, tr2)) {
+            const tile = game.world.getTile(tc, tr2);
+            const effect = fx[tile];
+            if (effect && (effect.hpDrain > 0 || effect.solid || effect.speedMul < 0.8)) {
+              // push away from the hazard
+              const dist = Math.hypot(sx - p.x, sy - p.y) || 1;
+              const danger = effect.solid ? 2 : (effect.hpDrain > 10 ? 1.5 : 0.8);
+              ax -= (Math.cos(angle)) * danger * cfg.wTerrain * sk;
+              ay -= (Math.sin(angle)) * danger * cfg.wTerrain * sk;
+            }
+          }
+        }
+      }
+
+      // 4) gentle pull toward the middle of the WORLD when nothing is urgent.
+      //    This used to aim at VIEW_W/2, VIEW_H/2 — the middle of the *camera*,
+      //    i.e. (480, 320) inside a 4800x3200 map — and normalising by VIEW_W
+      //    made the term ~2.2 at the far edge, far past the 0.15 gate meant to
+      //    keep it gentle. The bot spent every run pinned in the top-left
+      //    corner, which quietly skewed all of the balance telemetry.
+      const mag = len(ax, ay);
+      if (mag < 0.15) {
+        // Objective play when healthy: advance on a discovered anchor, or
+        // follow the corruption gradient to find one. Below the hp floor (or
+        // with nothing left to hunt) fall back to the gentle center drift.
+        const healthy = p.hp / p.maxHp >= cfg.anchorHpFloor;
+        const goal = healthy ? (anchor || null) : null;
+        const scent = (!goal && healthy) ? this._exploreScent(game, p) : null;
+        const gx = goal ? goal.wx : scent ? scent[0] : null;
+        const gy = goal ? goal.wy : scent ? scent[1] : null;
+        if (gx != null) {
+          const d = len(gx - p.x, gy - p.y) || 1;
+          ax += ((gx - p.x) / d) * cfg.wAnchor;
+          ay += ((gy - p.y) / d) * cfg.wAnchor;
+        } else {
+          ax += clamp11((ww / 2 - p.x) / (ww / 2)) * cfg.wCenter;
+          ay += clamp11((wh / 2 - p.y) / (wh / 2)) * cfg.wCenter;
+        }
+      }
+
+      // -> 8-direction WASD
+      const m = len(ax, ay) || 1;
+      const dxn = ax / m, dyn = ay / m;
+      const th = cfg.moveThreshold;
+      input.keys.d = dxn > th;
+      input.keys.a = dxn < -th;
+      input.keys.s = dyn > th;
+      input.keys.w = dyn < -th;
+
+      // -------- aim + fire --------
+      // Siege: with no enemy pressing, turn the guns on the nearest anchor —
+      // shots are the only thing that damages anchors, runs are unwinnable
+      // while one lives, and the old bot never fired at one on purpose.
+      const target = this._pickTarget(game, p);
+      const enemyD = target ? len(target.x - p.x, target.y - p.y) : Infinity;
+      if (anchor && anchor.d < cfg.anchorHuntRange && enemyD > cfg.anchorEnemyFree) {
+        input.mouseX = anchor.wx;
+        input.mouseY = anchor.wy;
+        input.firing = true;
+      } else if (target) {
+        let tx = target.x, ty = target.y;
+        if (cfg.leadAim) {
+          const v = this._vel.get(target);
+          if (v) {
+            const t = len(target.x - p.x, target.y - p.y) / PLAYER_BULLET_SPEED;
+            tx += v.vx * t; ty += v.vy * t;
+          }
+        }
+        input.mouseX = tx;
+        input.mouseY = ty;
+        input.firing = true;
+      } else {
+        input.firing = false;
+      }
+
+      // -------- weapon choice (deterministic, situational) --------
+      // close crowd -> fan, dodging under imminent threat -> seeker
+      // (fire-and-forget), 2+ enemies lined up toward the target -> lance
+      // (its pierce niche; a plain distance gate made it the default in a
+      // 4800x3200 world and telemetry showed 0.74 damage share), else bolt.
+      if (cfg.weaponLock != null) {
+        input.weaponSlot = cfg.weaponLock;
+      } else {
+        let near = 0, lined = 0;
+        const ta = target ? Math.atan2(target.y - p.y, target.x - p.x) : 0;
+        for (const e of game.enemies) {
+          if (e.dead) continue;
+          const d = len(e.x - p.x, e.y - p.y);
+          if (d < 240) near++;
+          if (target && d < 620) {
+            let da = Math.atan2(e.y - p.y, e.x - p.x) - ta;
+            while (da >  Math.PI) da -= Math.PI * 2;
+            while (da < -Math.PI) da += Math.PI * 2;
+            if (Math.abs(da) < 0.18) lined++;
+          }
+        }
+        if (near >= 4) input.weaponSlot = 1;
+        else if (imminent) input.weaponSlot = 3;
+        else if (lined >= 2) input.weaponSlot = 2;
+        else input.weaponSlot = 0;
+      }
+
+      // -------- dash (panic button) --------
+      // weaker simulated players (skill < 0.4) don't reliably dash to safety
+      const dashReady = p.dashTimer <= 0 && sk >= 0.4;
+      if (dashReady && imminent) {
+        // steer the dash along the escape vector if we have one
+        if (dodgeX || dodgeY) {
+          const dn = len(dodgeX, dodgeY) || 1;
+          input.keys.d = dodgeX / dn > th * 0.6;
+          input.keys.a = dodgeX / dn < -th * 0.6;
+          input.keys.s = dodgeY / dn > th * 0.6;
+          input.keys.w = dodgeY / dn < -th * 0.6;
+        }
+        input.keys.space = true;
+      } else {
+        input.keys.space = false;
+      }
+    }
+
+    // Nearest KNOWN living anchor. The bot has no map omniscience: an anchor
+    // is discovered only when it comes within anchorSightRange (≈ what a human
+    // sees on screen), and stays remembered for the rest of the run.
+    _nearestAnchor(game, p) {
+      const w = game.world;
+      if (!w || !w.anchors || !w.tileToWorld) return null;
+      const sight = this.cfg.anchorSightRange;
+      let best = null, bd = Infinity;
+      for (const a of w.anchors) {
+        if (a.dead) { this._knownAnchors.delete(a); continue; }
+        const [wx, wy] = w.tileToWorld(a.col, a.row);
+        const d = len(wx - p.x, wy - p.y);
+        if (d < sight) this._knownAnchors.add(a);
+        if (this._knownAnchors.has(a) && d < bd) { bd = d; best = { a, wx, wy, d }; }
+      }
+      return best;
+    }
+
+    // Exploration scent: the world position of the corruption tile nearest the
+    // player, rescanned every ~half second. Corruption radiates from anchors,
+    // so walking the gradient uphill is how a human finds the sources. O(tiles)
+    // — cheap enough at 2Hz, and cached between scans.
+    _exploreScent(game, p) {
+      if (--this._exploreTick > 0) return this._exploreTarget;
+      this._exploreTick = 30;
+      const w = game.world;
+      const T = root.TILE || { CORRUPTION: 3 };
+      this._exploreTarget = null;
+      if (!w || !w.getTile) return null;
+      const [pc, pr] = w.coordToTile(p.x, p.y);
+      let bd = Infinity;
+      for (let r = 0; r < w.rows; r++) {
+        for (let c = 0; c < w.cols; c++) {
+          if (w.getTile(c, r) !== T.CORRUPTION) continue;
+          const dc = c - pc, dr = r - pr, d = dc * dc + dr * dr;
+          if (d < bd) { bd = d; this._exploreTarget = w.tileToWorld(c, r); }
+        }
+      }
+      return this._exploreTarget;
+    }
+
+    // -------- terraforming pass (runs after _control, may claim the frame) --------
+    // Deterministic tool use through the same input path a human clicks: pick a
+    // tile, set toolSlot + mouse + toolApply for ONE step, release the slot
+    // otherwise. The recorder captures the slot in the keymask and the apply in
+    // toolUses, so golden-token replays reproduce every use bit-identically.
+    // Priorities: (1) self-rescue — purify a draining tile under or beside the
+    // player (terrain drain is the top killer in batch telemetry); (2) expansion
+    // — purify the nearest corruption in reach, gated on a water buffer so the
+    // economy never starves mid-fight.
+    _terraform(game) {
+      const input = game.input;
+      // release the tool slot by default; it is set only on an apply frame
+      input.toolSlot = -1;
+      game.toolSlot = -1;
+      const cfg = this.cfg;
+      if (!cfg.terraform || !game.world || game.toolCd > 0) return;
+      const world = game.world, p = game.player;
+      const T = root.TILE || { GRASS: 0, WATER: 1, LAVA: 2, CORRUPTION: 3 };
+      const water = game.resources ? game.resources.water : 0;
+      if (water < 4) return;                       // purify costs 4 water
+      const [pc, pr] = world.coordToTile(p.x, p.y);
+      const drains = (t) => t === T.LAVA || t === T.CORRUPTION;
+      let tc = -1, trw = -1;
+      // (1) self-rescue: the tile underfoot, then its 4 neighbours
+      for (const [c, r] of [[pc, pr], [pc + 1, pr], [pc - 1, pr], [pc, pr + 1], [pc, pr - 1]]) {
+        if (world.inBounds(c, r) && drains(world.getTile(c, r))) { tc = c; trw = r; break; }
+      }
+      // (2) expansion: nearest corruption within tfReach (fixed scan order,
+      // squared-distance tie-break — deterministic for seeded batches)
+      if (tc < 0 && water >= cfg.tfWaterFloor) {
+        const R = cfg.tfReach;
+        let bd = Infinity;
+        for (let dr = -R; dr <= R; dr++) {
+          for (let dc = -R; dc <= R; dc++) {
+            const c = pc + dc, r = pr + dr;
+            if (!world.inBounds(c, r) || world.getTile(c, r) !== T.CORRUPTION) continue;
+            const d = dc * dc + dr * dr;
+            if (d < bd) { bd = d; tc = c; trw = r; }
+          }
+        }
+      }
+      if (tc < 0) return;
+      const [wx, wy] = world.tileToWorld(tc, trw);
+      input.toolSlot = 2;          // purify
+      game.toolSlot = 2;
+      input.mouseX = wx;
+      input.mouseY = wy;
+      input.toolApply = true;
+      input.firing = false;        // this frame's click is the tool, not the trigger
+    }
+
+    _pickTarget(game, p) {
+      let best = null, bestScore = -Infinity;
+      for (const e of game.enemies) {
+        const d = len(e.x - p.x, e.y - p.y) || 1;
+        let s = 320 / d;                                   // closeness
+        s += (1 - e.hp / e.maxHp) * 40;                    // finish wounded foes
+        s += e.dmg * 0.5;                                  // prioritize dangerous
+        if (e.ai === 'ranged') s += 45;                    // shooters are persistent
+        if (s > bestScore) { bestScore = s; best = e; }
+      }
+      return best;
+    }
+  }
+
+  root.Bot = Bot;
+  root.botConfig = root.botConfig || {};
+  if (typeof module !== 'undefined' && module.exports) module.exports = { Bot };
+})();

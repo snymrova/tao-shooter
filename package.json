@@ -1,0 +1,15 @@
+{
+  "name": "tao-shooter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tao Shooter — deterministic, replay-token, self-sharing arena shooter",
+  "scripts": {
+    "test": "node test/determinism.test.js",
+    "serve": "python3 -m http.server 8000"
+  },
+  "devDependencies": {
+    "//": "D3: bundler+vitest land with Phase 1 (clip.js needs mp4-muxer). Test runs on plain node until then.",
+    "esbuild": "^0.24.0",
+    "vitest": "^2.1.0"
+  }
+}
