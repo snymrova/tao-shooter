@@ -1420,3 +1420,89 @@ Appended by `node test/balance-batch.js`. Newest at the bottom.
 | 19 | win | 149.6 | 81.3 | 0/5 |
 | 20 | timeout | 299.8 | 72.4 | 2/3 |
 
+
+## Batch 2026-08-24 09:21:49 — Tao income floor v2: sqrt relief curve (max ~1.63x) — soften seed-9 overfund swing
+
+**VERDICT: rejected — reverted to linear.** Fixes the seed-9 overfund death
+(95.9s death -> 267.2s win) exactly as predicted, but trades it for underfunded
+timeouts on the slow seeds: skill=0.6 16->14 (seeds 3,16 win->timeout), skill=0.3
+10->9 (seeds 6,18 win->timeout; 20 timeout->death). Near-cap seeds need the full
+income-neutral payout to break shields inside 300s. Seed 9 is accepted variance.
+
+`runs=20 seed=1 cap=300s terraform=true skills=1,0.6,0.3`
+
+### skill=1 — win 20/20 (deaths 0, timeouts 0) | win time min/med/max 44.0/94.9/235.8s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 80.5 | 96.5 | 0/4 |
+| 2 | win | 80.0 | 90.0 | 0/5 |
+| 3 | win | 109.3 | 91.9 | 0/5 |
+| 4 | win | 235.8 | 74.5 | 0/5 |
+| 5 | win | 177.9 | 84.8 | 0/3 |
+| 6 | win | 65.6 | 97.3 | 0/3 |
+| 7 | win | 89.6 | 92.8 | 0/4 |
+| 8 | win | 133.9 | 89.4 | 0/4 |
+| 9 | win | 63.5 | 91.3 | 0/5 |
+| 10 | win | 94.9 | 91.1 | 0/4 |
+| 11 | win | 85.6 | 90.0 | 0/5 |
+| 12 | win | 141.9 | 83.7 | 0/5 |
+| 13 | win | 58.7 | 90.9 | 0/5 |
+| 14 | win | 84.5 | 92.0 | 0/3 |
+| 15 | win | 218.4 | 83.8 | 0/4 |
+| 16 | win | 207.2 | 89.8 | 0/5 |
+| 17 | win | 53.9 | 93.2 | 0/5 |
+| 18 | win | 100.3 | 89.0 | 0/3 |
+| 19 | win | 44.0 | 96.3 | 0/5 |
+| 20 | win | 196.6 | 90.2 | 0/3 |
+
+### skill=0.6 — win 14/20 (deaths 3, timeouts 3) | win time min/med/max 67.5/130.4/266.7s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 78.9 | 96.0 | 0/4 |
+| 2 | win | 199.2 | 82.3 | 0/5 |
+| 3 | timeout | 299.8 | 77.7 | 2/5 |
+| 4 | death | 65.8 | 78.3 | 3/5 |
+| 5 | win | 70.7 | 89.8 | 0/3 |
+| 6 | win | 96.0 | 89.0 | 0/3 |
+| 7 | win | 183.5 | 86.4 | 0/4 |
+| 8 | win | 266.7 | 86.5 | 0/4 |
+| 9 | win | 88.3 | 89.6 | 0/5 |
+| 10 | win | 130.4 | 87.9 | 0/4 |
+| 11 | win | 169.1 | 87.1 | 0/5 |
+| 12 | death | 207.1 | 78.1 | 1/5 |
+| 13 | win | 175.5 | 77.0 | 0/5 |
+| 14 | win | 76.0 | 93.2 | 0/3 |
+| 15 | timeout | 299.7 | 76.9 | 1/4 |
+| 16 | timeout | 299.7 | 85.1 | 1/5 |
+| 17 | win | 67.5 | 90.7 | 0/5 |
+| 18 | win | 168.8 | 88.3 | 0/3 |
+| 19 | win | 127.5 | 82.3 | 0/5 |
+| 20 | death | 80.6 | 75.2 | 2/3 |
+
+### skill=0.3 — win 9/20 (deaths 5, timeouts 6) | win time min/med/max 94.9/130.4/269.9s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 128.8 | 91.8 | 0/4 |
+| 2 | timeout | 299.7 | 76.9 | 1/5 |
+| 3 | death | 110.7 | 83.5 | 2/5 |
+| 4 | death | 103.7 | 63.1 | 3/5 |
+| 5 | win | 94.9 | 86.5 | 0/3 |
+| 6 | timeout | 299.8 | 84.0 | 1/3 |
+| 7 | timeout | 299.8 | 68.4 | 1/4 |
+| 8 | win | 269.9 | 87.7 | 0/4 |
+| 9 | win | 267.2 | 82.3 | 0/5 |
+| 10 | death | 120.9 | 84.9 | 1/4 |
+| 11 | win | 116.5 | 87.2 | 0/5 |
+| 12 | timeout | 299.7 | 64.9 | 1/5 |
+| 13 | death | 56.5 | 79.5 | 3/5 |
+| 14 | win | 130.7 | 88.7 | 0/3 |
+| 15 | win | 268.8 | 78.9 | 0/4 |
+| 16 | timeout | 299.7 | 83.4 | 1/5 |
+| 17 | win | 120.0 | 78.4 | 0/5 |
+| 18 | timeout | 299.8 | 84.9 | 1/3 |
+| 19 | win | 130.4 | 82.3 | 0/5 |
+| 20 | death | 261.3 | 72.8 | 2/3 |
+
