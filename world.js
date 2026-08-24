@@ -221,6 +221,9 @@
     setTile(col, row, type) {
       if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return false;
       this.tiles[this._idx(col, row)] = type;
+      // Render-side dirty-tile hook (Shell's terrain layer cache). Purely
+      // additive: null in headless/batch runs, never touches sim state or RNG.
+      if (this.onTileChange) this.onTileChange(col, row, type);
       return true;
     }
 
