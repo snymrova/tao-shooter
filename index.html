@@ -257,7 +257,7 @@
       <kbd>Mouse</kbd> aim &nbsp;·&nbsp; <kbd>Click</kbd> / hold to fire &nbsp;·&nbsp;
       <kbd>Space</kbd> dash<br>
       <kbd>1</kbd>-<kbd>6</kbd> tools &nbsp;·&nbsp; <kbd>0</kbd> weapon &nbsp;·&nbsp;
-      <kbd>T</kbd> skill tree
+      <kbd>T</kbd> skill tree &nbsp;&#183;&nbsp; <kbd>M</kbd> sound
     </div>
     <button class="btn" id="startBtn">Begin</button>
     <div class="controls" id="titleBests"></div>
@@ -305,6 +305,9 @@
 <!-- Render-only juice (particles, banners, vignette) + frame-time governor.
      Reads the event bus, draws with fxrand — never touches sim state or RNG. -->
 <script src="vfx.js"></script>
+<!-- Render-only procedural audio (Web Audio, 108 Hz / pentatonic / golden ratio).
+     Reads the event bus, jitters with fxrand - never touches sim state or RNG. -->
+<script src="sfx.js"></script>
 
 <script>
 "use strict";
@@ -942,6 +945,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.shell = shell;   // debug/profiling handle (dashboard + perf timing)
   game.view = shell;          // route the core's UI callbacks into the DOM
   shell.vfx = window.VFX ? window.VFX.create().attach(game) : null;
+  shell.sfx = window.SFX ? window.SFX.create().attach(game) : null;
   window.game = game;
   window.shell = shell;
   shell.start();

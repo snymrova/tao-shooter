@@ -244,6 +244,28 @@ times byte-identical — visuals must never move the sim), and a commit.
    *Exit criteria: reads dramatically better with zero assets; frame p95
    unchanged or better at quality 1.0.*
 
+### Phase S — Procedural sound (no assets) · ~1 session — DONE 2026-08-24
+Sound was absent from the original draft — a gap, since it is the highest
+juice-per-effort item after Phase A. `sfx.js` mirrors `vfx.js` exactly:
+event-bus consumer, fxrand-only randomness, Shell-only (headless never loads
+audio), AudioContext unlocked on first gesture, M key mutes (persisted).
+
+The palette is derived entirely from natural/spiritual mathematics — no
+arbitrary frequency or duration anywhere:
+- **Root 108 Hz** (sacred count: 108 beads, tai chi long form; ×4 = 432 Hz
+  "natural tuning"). Every pitch is a ratio from 108.
+- **Just Chinese pentatonic** (gong-shang-jue-zhi-yu: 1, 9/8, 5/4, 3/2, 5/3)
+  — all melodic movement walks this ladder, so overlapping sounds are
+  consonant by construction. Combo kills climb the ladder; purify chains
+  cascade up it.
+- **Golden ratio φ**: envelope decay = attack·φ³; echo bus at 1/φ s delay,
+  1/φ² feedback; the dissonant golden interval (f→f·φ, ~833¢) is *reserved
+  for danger* (chaos alarm, defeat) — dissonance carries information.
+  Fibonacci degrees 1-1-2-3-5-8 form the victory arpeggio and anchor
+  shimmer (gaps shrinking by 1/φ, like a tightening spiral).
+Voice cap 24 + per-kind throttles; DynamicsCompressor as limiter.
+*Follow-up idea: a director-intensity-driven ambient drone (music proper).*
+
 ### Phase B — Asset pipeline + baked low-poly sprites · ~2 sessions
 1. Pick 1 player + 3 enemy + 3 anchor models from Kenney/Quaternius/KayKit
    (CC0 only). Manual bake via Sprite Alchemist for a look test **behind a
