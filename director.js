@@ -48,6 +48,39 @@
   const CHAOS_ARM        = 5.0;   // s of sustained heat to arm an event
   const CHAOS_CD         = 22.0;  // s minimum between events
   const CHAOS_INITIAL_CD = 25.0;  // calm opening: no chaos in the first ~25s
+  // --- momentum: kill-conversion evidence gates the push side ---
+  // hpFrac alone can't tell a dominating player from a struggling one who
+  // merely kites well: at low bot skill the Director pinned intensity at 1.0
+  // against full-HP players with 0.15 accuracy (and fed them chaos surges)
+  // because "healthy" read as "coasting". Combo is the competence signal that
+  // is already plain game state: it only runs while kills convert (3.5s
+  // refresh). An EMA of it says whether the player has been converting lately;
+  // low momentum caps how hard the Director may push, high momentum is the
+  // status quo. Grace/fairness rules still apply after the cap.
+  //
+  // Asymmetric + opportunity-scaled: a dead combo is only evidence of weakness
+  // while there are enemies to kill. A flat EMA of combo (first cut) also
+  // decayed during anchor-purify phases where the skill=1 bot had cleared the
+  // field, and the cap fed back (softer spawns -> fewer kills -> softer still):
+  // the reference arc collapsed (avgInt 0.85 -> 0.69, chaos 3.4 -> 0.8/run,
+  // median win 103 -> 94s) — the same failure that sank the hpFrac*0.75
+  // variant. So momentum recovers fast on kills and decays slowly, scaled by
+  // how many enemies are actually present.
+  const MOMENTUM_UP_TAU   = 3.0;   // s: recovery when kills convert
+  const MOMENTUM_DOWN_TAU = 15.0;  // s: decay at full opportunity
+  const MOMENTUM_OPP_ENEMIES = 8;  // enemy count that means "full opportunity"
+  const MOMENTUM_CAP_LO = 0.55;  // target ceiling at zero momentum (no chaos: < 0.80)
+  // --- income floor: easing must cost pressure, not progression ---
+  // Tao has exactly two sources: kills (scaled by combo) and anchor kills.
+  // Kill income is throughput-limited by the field size, and the field size is
+  // an actuator: maxConcurrent falls to 3 at full easing vs a BASE_CONCURRENT
+  // baseline. So easing a struggling player also starved the Tao that buys the
+  // skills they need — the Director punished exactly who it was helping, and
+  // the seed-4 trace showed 180s at maximum easing still shield-gated. Paying
+  // out per kill in inverse proportion to the field cap keeps progression pace
+  // roughly flat while pressure drops. Only ever a bonus (>= 1), and only
+  // below the neutral cap, so intensity >= 0.5 arcs are untouched.
+  const TAO_RELIEF_MAX = 2.5;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
   const clamp01 = (v) => clamp(v, 0, 1);
 
@@ -59,6 +92,7 @@
       this._prevHp = 1;
       this._gameClock = 0;
       this._escalationBaseline = 0;
+      this._momentum = 0.5;
       this._baseConcurrent = BASE_CONCURRENT;
       this._chaosHeat = 0;
       this._chaosCd = CHAOS_INITIAL_CD;
@@ -66,6 +100,7 @@
       this.pendingChaos = null;
       this.difficulty = {
         spawnMin: 0.25, spawnMax: 0.6, maxConcurrent: 7, hpScale: 1, speedScale: 1,
+        taoScale: 1,
       };
     }
 
@@ -78,6 +113,7 @@
       this._prevHp = 1;
       this._gameClock = 0;           // track run duration for escalation
       this._escalationBaseline = 0;  // slowly increases over time
+      this._momentum = 0.5;          // neutral start, like intensity
       this._chaosHeat = 0;
       this._chaosCd = CHAOS_INITIAL_CD;
       this._chaosCount = 0;
@@ -131,6 +167,16 @@
       let target = clamp01(hpFrac - threatNorm * 0.5 + comboNorm * 0.2
                          + this._escalationBaseline * 0.25);
 
+      // --- momentum cap: coasting requires converting, not just surviving ---
+      const converting = clamp01((game.combo || 0) / 4);
+      if (converting >= this._momentum) {
+        this._momentum += (converting - this._momentum) * clamp01(dt / MOMENTUM_UP_TAU);
+      } else {
+        const opportunity = clamp01(game.enemies.length / MOMENTUM_OPP_ENEMIES);
+        this._momentum += (converting - this._momentum) * clamp01(dt / MOMENTUM_DOWN_TAU) * opportunity;
+      }
+      target = Math.min(target, MOMENTUM_CAP_LO + (1 - MOMENTUM_CAP_LO) * this._momentum);
+
       // --- fairness / grace ---
       if (hpFrac < GRACE_HP) target = Math.min(target, 0.30);
       if (this._recentHit > 0) target *= 0.7;
@@ -182,6 +228,7 @@
       d.spawnMax = clamp(0.60 - f * 0.45, 0.12, 1.10);
       if (d.spawnMax < d.spawnMin + 0.05) d.spawnMax = d.spawnMin + 0.05;
       d.maxConcurrent = Math.round(clamp(this._baseConcurrent + f * 20, 3, this._baseConcurrent + 24));
+      d.taoScale = clamp(this._baseConcurrent / d.maxConcurrent, 1, TAO_RELIEF_MAX);
       d.hpScale = clamp(1 + f * 0.12, 0.90, 1.15);
       d.speedScale = clamp(1 + f * 0.22, 0.92, 1.25);
       d.corruptionSpeed = clamp(0.3 + f * 0.4, 0.2, 1.3);

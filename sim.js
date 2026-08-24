@@ -58,7 +58,7 @@ const REBIRTH_RADIUS     = 360;     // px: range of the Rebirth spread-resistanc
 // (enemy stats, spawn rules, skill math, RNG usage). Replay tokens carry this; a
 // mismatch means an old token would re-sim WRONG, so the renderer refuses it
 // instead of producing a garbage clip. (CQ3)
-const SIM_VERSION = 8;  // Director retune for the shield-v7 arc (escalation 300s, corruption pressure /0.30)
+const SIM_VERSION = 10;  // Director Tao income floor: easing costs pressure, not progression
 
 // ---------- RNG ----------
 // mulberry32 — tiny, fast, seedable PRNG. ONE implementation; both the SIM
@@ -1148,7 +1148,13 @@ class Game {
     if (this.combo > this.bestCombo) this.bestCombo = this.combo;
     this.comboMult = Math.min(3, 1 + Math.floor(this.combo / 4) * 0.15);
 
-    const gained = Math.max(1, Math.round(e.tao * this.comboMult));
+    // Director income floor: a smaller field caps kill throughput, so an eased
+    // player earns less Tao per second and can no longer buy the skills that
+    // break anchor shields. taoScale (>= 1, and 1 at or above neutral) pays
+    // that back per kill. Objective essence is untouched -- it is a one-off
+    // reward, not throughput-limited.
+    const taoScale = this.director ? this.director.difficulty.taoScale : 1;
+    const gained = Math.max(1, Math.round(e.tao * this.comboMult * taoScale));
     p.tao += gained;
     const label = this.comboMult > 1 ? '+' + gained + ' ☯ ×' + this.comboMult.toFixed(2)
                                      : '+' + gained + ' ☯';
