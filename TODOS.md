@@ -38,17 +38,15 @@
 - **Where to start:** Shell mouse handler + bot aim output — round to nearest 4px before
   writing to game.input
 
-### WebGL fallback for entity rendering
-- **What:** If Canvas 2D profiling fails at 200+ enemies (p95 > 16ms), render entity layer
-  via WebGL (ortho matrix, 2D coords projected)
-- **Why:** Canvas 2D drawImage calls become the bottleneck at high entity counts. WebGL
-  batches draw calls. Terrain layer stays Canvas 2D (OffscreenCanvas).
-- **Context:** Now that the camera fills the window, the visible tile count scales with the
-  viewport. Grid lines are batched into one path and tiles are frustum-culled; measured
-  p50 16.5ms / p95 21.7ms at 2400x1300 with ~10 enemies. Re-measure at 200 enemies before
-  deciding.
-- **Where to start:** A WebGLRenderer class taking pool.alive() entities, projecting x/y
-  through the camera ortho matrix
+### ~~WebGL fallback for entity rendering~~ — RESOLVED 2026-08-24 (not needed)
+- The bottleneck was never entities — it was terrain: ~1,400 per-frame tile
+  fillRects. The 1px-per-tile cached layer (single nearest-neighbor blit,
+  dirty-tile updates via `world.onTileChange`) took render from
+  p50 16.5 / p95 21.7 ms (~10 enemies, 2400x1300) to **p50 1.8 / p95 3.3 ms**
+  (1920x928). Synthetic 240-enemy stress: **p50 2.5 / p95 8.2 ms** — well
+  inside the 15 ms budget with enemy shadowBlur still on. Canvas 2D holds;
+  revisit only if Phase B sprite work changes the math
+  (see docs/beautification-plan.md Phase D).
 
 ### ~~Bot terrain-aware pathfinding~~ — RESOLVED 2026-08-23 (A* goal routing)
 - **Fix:** `bot.js` `_astar` — A* on the tile grid (8-way, no corner cutting,

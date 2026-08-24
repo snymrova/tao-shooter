@@ -615,6 +615,16 @@ class Shell {
     let ox = 0, oy = 0;
     if (game.shake > 0) { ox = window.fxrand(-game.shake, game.shake); oy = window.fxrand(-game.shake, game.shake); }
     ctx.save();
+    // zoom punch (vfx, render-only): a ~2.5% scale pulse about the screen
+    // center on big moments — the impact language of hit-stop without ever
+    // touching the sim clock. Applied inside the camera save so screen-space
+    // UI (minimap, vignette, banners) stays put.
+    if (this.vfx && this.vfx.zoomPunch > 0.001) {
+      const z = 1 + this.vfx.zoomPunch * 0.025;
+      ctx.translate(this.viewW / 2, this.viewH / 2);
+      ctx.scale(z, z);
+      ctx.translate(-this.viewW / 2, -this.viewH / 2);
+    }
     // camera transform: offset by camera position (negated) plus screen shake
     ctx.translate(ox - this.camX, oy - this.camY);
 
@@ -929,6 +939,7 @@ class Shell {
 document.addEventListener('DOMContentLoaded', () => {
   const game = new Game({ headless: false });
   const shell = new Shell(game);
+  window.shell = shell;   // debug/profiling handle (dashboard + perf timing)
   game.view = shell;          // route the core's UI callbacks into the DOM
   shell.vfx = window.VFX ? window.VFX.create().attach(game) : null;
   window.game = game;

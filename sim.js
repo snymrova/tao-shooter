@@ -245,10 +245,26 @@ class Projectile {
       this.dead = true;
   }
   draw(ctx) {
+    // Velocity-stretched tracer: wide faint tail + tight bright tail + hot
+    // white head. Reads as motion at a glance and is CHEAPER than the old
+    // glow dot (no shadowBlur, which cost real ms across hundreds of shots).
     ctx.save();
-    ctx.shadowBlur = 10; ctx.shadowColor = this.color;
-    ctx.fillStyle = this.color;
-    ctx.beginPath(); ctx.arc(this.x, this.y, this.r, 0, TAU); ctx.fill();
+    const sp = Math.hypot(this.vx, this.vy) || 1;
+    const ux = this.vx / sp, uy = this.vy / sp;
+    const L = Math.min(26, Math.max(8, sp * 0.035));
+    ctx.strokeStyle = this.color;
+    ctx.lineCap = 'round';
+    ctx.globalAlpha = 0.30;
+    ctx.lineWidth = this.r * 1.7;
+    ctx.beginPath(); ctx.moveTo(this.x - ux * L, this.y - uy * L);
+    ctx.lineTo(this.x, this.y); ctx.stroke();
+    ctx.globalAlpha = 0.85;
+    ctx.lineWidth = this.r * 0.9;
+    ctx.beginPath(); ctx.moveTo(this.x - ux * L * 0.45, this.y - uy * L * 0.45);
+    ctx.lineTo(this.x, this.y); ctx.stroke();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(this.x, this.y, this.r * 0.55, 0, TAU); ctx.fill();
     ctx.restore();
   }
 }
@@ -318,6 +334,11 @@ class Enemy {
     ctx.save();
     ctx.translate(this.x, this.y); ctx.rotate(this.spin);
     const flash = this.hitFlash > 0;
+    // impact pop: brief squash keyed off the existing hitFlash timer (render-only)
+    if (flash) {
+      const f = Math.min(1, this.hitFlash / 0.09);
+      ctx.scale(1 + 0.22 * f, 1 - 0.12 * f);
+    }
     ctx.fillStyle = flash ? '#ffffff' : this.color;
     ctx.strokeStyle = flash ? '#ffffff' : (this.elite ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.25)');
     ctx.lineWidth = this.elite ? 4 : 2;
@@ -1053,7 +1074,7 @@ class Game {
             e.x, e.y - e.r,
             crit ? Math.round(dmg) + '!' : Math.round(dmg),
             crit ? '#ff5a5a' : '#ffe6b0'));
-          this.emit('hit', { dmg, etype: e.type, killed: e.dead, crit, weapon: s.wep, first });
+          this.emit('hit', { dmg, etype: e.type, killed: e.dead, crit, weapon: s.wep, first, x: e.x, y: e.y });
           if (e.dead) this.onKill(e);
           if (s.dead) break;
         }

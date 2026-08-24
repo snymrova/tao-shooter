@@ -46,13 +46,23 @@
       this._underSec = 0;
       this.minQuality = 1.0;     // lowest level this run (telemetry reads it)
       this._game = null;
+      // weapon-juice state (all render-side, advanced on rAF time)
+      this.recoil = 0;           // 0..1 kick, offsets the weapon layer backward
+      this.zoomPunch = 0;        // 0..1 camera scale pulse (render-only "hit-stop")
+      this._muzzle = 0;          // seconds of muzzle flash remaining
+      this._ghostAcc = 0;        // dash afterimage spawn accumulator
+      this._casingSide = 1;      // alternate shell eject side
     }
 
     attach(game) {
       if (!game || !game.on) return this;
       this._game = game;
       game.on('runStart', () => { this.parts.length = 0; this.banner = null;
-                                  this.vignette = 0; this.minQuality = this.quality; });
+                                  this.vignette = 0; this.minQuality = this.quality;
+                                  this.recoil = 0; this.zoomPunch = 0;
+                                  this._muzzle = 0; this._ghostAcc = 0; });
+      game.on('shotFired', (d) => this._onShot(d));
+      game.on('hit', (d) => this._onHit(d));
       game.on('kill', (d) => this._onKill(d));
       game.on('chaos', (d) => this._onChaos(d));
       game.on('anchorDestroyed', (d) => this._onAnchor(d));
@@ -87,6 +97,22 @@
     }
 
     _update(dt) {
+      // weapon-juice timers
+      if (this.recoil > 0)    this.recoil = Math.max(0, this.recoil - dt * 9);
+      if (this.zoomPunch > 0) this.zoomPunch = Math.max(0, this.zoomPunch - dt * 3.2);
+      if (this._muzzle > 0)   this._muzzle = Math.max(0, this._muzzle - dt);
+      // dash afterimages: ghost silhouettes trail the dash (spawn-budgeted,
+      // so the governor thins them like everything else)
+      const gp = this._game && this._game.player;
+      if (gp && gp.dashActive > 0) {
+        this._ghostAcc += dt;
+        while (this._ghostAcc >= 0.016) {
+          this._ghostAcc -= 0.016;
+          if (this._spawnBudget(1) >= 1)
+            this.parts.push({ x: gp.x, y: gp.y, vx: 0, vy: 0, life: 0.22,
+                              maxLife: 0.22, size: gp.r, color: '#4fd6ff', kind: 'ghost' });
+        }
+      } else this._ghostAcc = 0;
       const parts = this.parts;
       for (let i = parts.length - 1; i >= 0; i--) {
         const p = parts[i];
@@ -94,6 +120,7 @@
         if (p.life <= 0) { parts[i] = parts[parts.length - 1]; parts.pop(); continue; }
         p.x += p.vx * dt; p.y += p.vy * dt;
         if (p.kind === 'spark') { p.vx *= 0.92; p.vy *= 0.92; }
+        else if (p.kind === 'casing') { p.vx *= 0.90; p.vy *= 0.90; }
       }
       if (this.banner) {
         this.banner.life -= dt;
@@ -121,6 +148,39 @@
       this.parts.push({ x, y, vx: 0, vy: 0, life, maxLife: life,
                         size: maxR, color, kind: 'ring' });
     }
+    _onShot(d) {
+      const p = this._game && this._game.player;
+      if (!p) return;
+      this.recoil = Math.min(1, this.recoil + 0.55);
+      this._muzzle = 0.05;
+      // muzzle sparks in an aim-aligned cone
+      const base = Math.atan2(p.aimy, p.aimx);
+      const mx = p.x + p.aimx * (p.r + 10), my = p.y + p.aimy * (p.r + 10);
+      const n = this._spawnBudget(2 + (d.count || 1));
+      for (let i = 0; i < n; i++) {
+        const a = base + fxr(-0.4, 0.4), sp = fxr(160, 420);
+        this.parts.push({ x: mx, y: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+                          life: fxr(0.05, 0.14), maxLife: 0.14,
+                          size: fxr(1.5, 2.6), color: '#ffe9b0', kind: 'spark' });
+      }
+      // shell casing, ejected sideways (alternating), spinning as it skids out
+      if (this._spawnBudget(1) >= 1) {
+        const side = (this._casingSide = -this._casingSide);
+        const ex = -p.aimy * side, ey = p.aimx * side;
+        const sp = fxr(90, 150);
+        this.parts.push({ x: p.x + ex * p.r, y: p.y + ey * p.r,
+                          vx: ex * sp + fxr(-20, 20) - p.aimx * 30,
+                          vy: ey * sp + fxr(-20, 20) - p.aimy * 30,
+                          life: fxr(0.35, 0.6), maxLife: 0.6, size: 2.2,
+                          color: '#c8a24f', kind: 'casing',
+                          rot: fxr(0, TAU), vr: fxr(-14, 14) });
+      }
+    }
+    _onHit(d) {
+      // impact sparks at the wound; the kill burst covers lethal hits
+      if (d.x == null || d.killed) return;
+      this._burst(d.x, d.y, d.crit ? 6 : 3, '#ffd9a0', 240, 2.2, 0.3);
+    }
     _onKill(d) {
       if (d.elite) {
         this._burst(d.x, d.y, 26, '#ffd27a', 340, 4.5, 0.8);
@@ -129,6 +189,7 @@
         this._burst(d.x, d.y, 8, '#ffb454', 220, 3, 0.45);
       }
       if (d.combo >= 8) this._burst(d.x, d.y, 6, '#ff8fb0', 260, 3, 0.5);
+      if (d.elite) this.zoomPunch = Math.min(1, this.zoomPunch + 0.35);
     }
     _onChaos(d) {
       const p = this._game && this._game.player;
@@ -145,6 +206,7 @@
       const [wx, wy] = g.world.tileToWorld(d.col, d.row);
       this._burst(wx, wy, 30, '#b07ad6', 320, 4, 0.9);
       this._ring(wx, wy, '#b07ad6', 120, 0.6);
+      this.zoomPunch = Math.min(1, this.zoomPunch + 0.7);
     }
     _onDash() {
       const p = this._game && this._game.player;
@@ -168,6 +230,17 @@
           ctx.strokeStyle = p.color;
           ctx.lineWidth = 3 * a + 1;
           ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.stroke();
+        } else if (p.kind === 'casing') {
+          const rot = p.rot + (p.maxLife - p.life) * p.vr;
+          ctx.globalAlpha = a;
+          ctx.fillStyle = p.color;
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(rot);
+          ctx.fillRect(-2.6, -1.1, 5.2, 2.2);
+          ctx.restore();
+        } else if (p.kind === 'ghost') {
+          ctx.globalAlpha = a * 0.35;
+          ctx.fillStyle = p.color;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, TAU); ctx.fill();
         } else {
           ctx.globalAlpha = a;
           if (glow) { ctx.shadowBlur = 8; ctx.shadowColor = p.color; }
@@ -175,6 +248,41 @@
           ctx.beginPath(); ctx.arc(p.x, p.y, p.size * a, 0, TAU); ctx.fill();
           if (glow) ctx.shadowBlur = 0;
         }
+      }
+      ctx.restore();
+      this._drawWeapon(ctx);
+    }
+
+    // Weapon layer: a barrel pinned to the player, aimed at the cursor, kicked
+    // backward by recoil, with a triangular muzzle flash while _muzzle runs.
+    // Drawn after particles so it sits on top of the player disc.
+    _drawWeapon(ctx) {
+      const g = this._game, p = g && g.player;
+      if (!p || g.state !== 'playing') return;
+      const kick = this.recoil * 4.5;
+      ctx.save();
+      ctx.translate(p.x - p.aimx * kick, p.y - p.aimy * kick);
+      ctx.rotate(Math.atan2(p.aimy, p.aimx));
+      const L = p.r + 9;
+      ctx.fillStyle = '#2b2b33';
+      ctx.strokeStyle = 'rgba(255,210,122,0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.rect(p.r * 0.4, -3, L - p.r * 0.4, 6);
+      ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffd27a';
+      ctx.fillRect(L - 3, -3, 3, 6);
+      if (this._muzzle > 0) {
+        const m = this._muzzle / 0.05;
+        ctx.globalAlpha = m;
+        ctx.fillStyle = '#fff3c9';
+        ctx.beginPath();
+        ctx.moveTo(L, 0);
+        ctx.lineTo(L + 14 * m + 6, -5 * m - 2);
+        ctx.lineTo(L + 20 * m + 8, 0);
+        ctx.lineTo(L + 14 * m + 6, 5 * m + 2);
+        ctx.closePath();
+        ctx.fill();
       }
       ctx.restore();
     }
