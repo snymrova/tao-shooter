@@ -343,6 +343,8 @@ class Shell {
     this.canvas = document.getElementById('game');
     this.ctx = this.canvas.getContext('2d');
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this._labelCache = new Map();          // float-text label canvases (drawFloat)
+    this._labelCtx = document.createElement('canvas').getContext('2d');
     this.camX = 0; this.camY = 0;
     // Camera viewport in CSS pixels — whatever the window happens to be. This
     // is deliberately NOT VIEW_W/VIEW_H: those are fixed sim constants, and
@@ -362,7 +364,9 @@ class Shell {
 
   resize() {
     // devicePixelRatio can change when the window moves between monitors.
-    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (dpr !== this.dpr) this._labelCache.clear();   // labels are baked at DPR
+    this.dpr = dpr;
     const rect = this.canvas.getBoundingClientRect();
     this.viewW = Math.max(320, Math.round(rect.width));
     this.viewH = Math.max(240, Math.round(rect.height));
@@ -647,7 +651,7 @@ class Shell {
 
     // entities
     if (game.state === 'playing' || game.state === 'tree' || game.state === 'gameover') {
-      for (const f of game.floats) f.draw(ctx);
+      for (const f of game.floats) this.drawFloat(ctx, f);
       for (const s of game.shots) s.draw(ctx);
       for (const s of game.enemyShots) s.draw(ctx);
       for (const e of game.enemies) this.drawEnemy(ctx, e, game);
@@ -754,6 +758,34 @@ class Shell {
   }
 
   // Render corruption anchors on the world
+  // ---- float text (plan §5.3): labels repeat the same dozen strings, so each
+  // unique (text,color) is rasterized once to a small offscreen canvas and
+  // blitted per frame instead of a fillText (font set + shaping every frame).
+  drawFloat(ctx, f) {
+    const key = f.color + '|' + f.text;
+    let c = this._labelCache.get(key);
+    if (!c) {
+      if (this._labelCache.size >= 128) this._labelCache.clear();
+      const dpr = this.dpr, m = this._labelCtx;
+      m.font = 'bold 14px Segoe UI, sans-serif';
+      const w = Math.ceil(m.measureText(f.text).width) + 6, h = 20;
+      c = document.createElement('canvas');
+      c.width = Math.ceil(w * dpr); c.height = Math.ceil(h * dpr);
+      c._w = w; c._h = h;
+      const cc = c.getContext('2d');
+      cc.scale(dpr, dpr);
+      cc.font = 'bold 14px Segoe UI, sans-serif';
+      cc.textAlign = 'center'; cc.textBaseline = 'alphabetic';
+      cc.fillStyle = f.color;
+      cc.fillText(f.text, w / 2, 15);
+      this._labelCache.set(key, c);
+    }
+    const a = f.life / 0.8;
+    ctx.globalAlpha = a < 0 ? 0 : a > 1 ? 1 : a;
+    ctx.drawImage(c, f.x - c._w / 2, f.y - 15, c._w, c._h);
+    ctx.globalAlpha = 1;
+  }
+
   // ---- sprite seam (Phase B): baked atlas when ready, procedural fallback.
   // Facing is derived at draw time (aim vector / vector to player) — the sim
   // stores no orientation and is never touched.

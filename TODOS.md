@@ -47,6 +47,10 @@
   inside the 15 ms budget with enemy shadowBlur still on. Canvas 2D holds;
   revisit only if Phase B sprite work changes the math
   (see docs/beautification-plan.md Phase D).
+- **Re-measured 2026-08-25 after Phase B + C** (1920x872, 240 enemies in view,
+  240 glowing particles, cached float labels; `shell.render(g)` x120 steady):
+  procedural **p50 2.0 / p95 2.9 ms**, `?sprites=1` **p50 0.9 / p95 1.8 ms**.
+  Phase D (WebGL) is closed — not needed.
 
 ### ~~Bot terrain-aware pathfinding~~ — RESOLVED 2026-08-23 (A* goal routing)
 - **Fix:** `bot.js` `_astar` — A* on the tile grid (8-way, no corner cutting,

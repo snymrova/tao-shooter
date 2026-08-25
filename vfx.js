@@ -30,13 +30,31 @@
   const RECOVER_MS = 11;       // EMA below this (sustained) → step back up
   const RECOVER_SEC = 2.0;     // how long "under budget" must hold to recover
   const QUALITY_LEVELS = [1.0, 0.6, 0.3];
+  const KIND_SPARK = 0, KIND_RING = 1, KIND_CASING = 2, KIND_GHOST = 3;
+  const MAX_COLORS = 16;       // palette slots (spawn colors are a fixed handful)
+  const ALPHA_BUCKETS = 6;     // sparks batch per (color, alpha bucket) path
 
   const fxr = (a, b) => (root.fxrand ? root.fxrand(a, b) : a + Math.random() * (b - a));
   const TAU = Math.PI * 2;
 
   class Vfx {
     constructor() {
-      this.parts = [];           // {x,y,vx,vy,life,maxLife,size,color,kind}
+      // Particle pool — structure-of-arrays typed storage (plan §5.2):
+      // allocated once, swap-removed, zero per-frame GC. Colors are palette
+      // indices (strings only touched at spawn) so the draw can batch.
+      this._n = 0;
+      this.px = new Float32Array(MAX_PARTICLES); this.py = new Float32Array(MAX_PARTICLES);
+      this.vx = new Float32Array(MAX_PARTICLES); this.vy = new Float32Array(MAX_PARTICLES);
+      this.life = new Float32Array(MAX_PARTICLES); this.maxLife = new Float32Array(MAX_PARTICLES);
+      this.size = new Float32Array(MAX_PARTICLES);
+      this.rot = new Float32Array(MAX_PARTICLES); this.vr = new Float32Array(MAX_PARTICLES);
+      this.kind = new Uint8Array(MAX_PARTICLES);   // KIND_*
+      this.col  = new Uint8Array(MAX_PARTICLES);   // palette index
+      this._palette = [];                          // idx -> css color
+      this._paletteIdx = new Map();                // css color -> idx
+      // scratch for the batched spark draw (counting sort by color+alpha bucket)
+      this._binCount = new Uint16Array(MAX_COLORS * ALPHA_BUCKETS + 1);
+      this._order = new Uint16Array(MAX_PARTICLES);
       this.banner = null;        // {text,sub,color,life,maxLife}
       this.vignette = 0;         // 0..1 red damage pulse
       this.quality = 1.0;
@@ -57,7 +75,7 @@
     attach(game) {
       if (!game || !game.on) return this;
       this._game = game;
-      game.on('runStart', () => { this.parts.length = 0; this.banner = null;
+      game.on('runStart', () => { this._n = 0; this.banner = null;
                                   this.vignette = 0; this.minQuality = this.quality;
                                   this.recoil = 0; this.zoomPunch = 0;
                                   this._muzzle = 0; this._ghostAcc = 0; });
@@ -109,18 +127,17 @@
         while (this._ghostAcc >= 0.016) {
           this._ghostAcc -= 0.016;
           if (this._spawnBudget(1) >= 1)
-            this.parts.push({ x: gp.x, y: gp.y, vx: 0, vy: 0, life: 0.22,
-                              maxLife: 0.22, size: gp.r, color: '#4fd6ff', kind: 'ghost' });
+            this._emit(gp.x, gp.y, 0, 0, 0.22, 0.22, gp.r, '#4fd6ff', KIND_GHOST, 0, 0);
         }
       } else this._ghostAcc = 0;
-      const parts = this.parts;
-      for (let i = parts.length - 1; i >= 0; i--) {
-        const p = parts[i];
-        p.life -= dt;
-        if (p.life <= 0) { parts[i] = parts[parts.length - 1]; parts.pop(); continue; }
-        p.x += p.vx * dt; p.y += p.vy * dt;
-        if (p.kind === 'spark') { p.vx *= 0.92; p.vy *= 0.92; }
-        else if (p.kind === 'casing') { p.vx *= 0.90; p.vy *= 0.90; }
+      const life = this.life, px = this.px, py = this.py, vx = this.vx, vy = this.vy, kind = this.kind;
+      for (let i = this._n - 1; i >= 0; i--) {
+        life[i] -= dt;
+        if (life[i] <= 0) { this._remove(i); continue; }
+        px[i] += vx[i] * dt; py[i] += vy[i] * dt;
+        const k = kind[i];
+        if (k === KIND_SPARK) { vx[i] *= 0.92; vy[i] *= 0.92; }
+        else if (k === KIND_CASING) { vx[i] *= 0.90; vy[i] *= 0.90; }
       }
       if (this.banner) {
         this.banner.life -= dt;
@@ -130,23 +147,49 @@
     }
 
     // ---- event reactions ----
+    get count() { return this._n; }
     _spawnBudget(n) {
       n = Math.round(n * this.quality);
-      return Math.min(n, MAX_PARTICLES - this.parts.length);
+      return Math.min(n, MAX_PARTICLES - this._n);
+    }
+    _colorIdx(color) {
+      let i = this._paletteIdx.get(color);
+      if (i === undefined) {
+        i = this._palette.length;
+        if (i >= MAX_COLORS) return 0;          // palette full: fall back to slot 0
+        this._palette.push(color); this._paletteIdx.set(color, i);
+      }
+      return i;
+    }
+    _emit(x, y, vx, vy, life, maxLife, size, color, kind, rot, vr) {
+      const i = this._n;
+      if (i >= MAX_PARTICLES) return false;
+      this.px[i] = x; this.py[i] = y; this.vx[i] = vx; this.vy[i] = vy;
+      this.life[i] = life; this.maxLife[i] = maxLife; this.size[i] = size;
+      this.rot[i] = rot; this.vr[i] = vr;
+      this.kind[i] = kind; this.col[i] = this._colorIdx(color);
+      this._n = i + 1;
+      return true;
+    }
+    _remove(i) {
+      const l = --this._n;
+      if (i === l) return;
+      this.px[i] = this.px[l]; this.py[i] = this.py[l]; this.vx[i] = this.vx[l]; this.vy[i] = this.vy[l];
+      this.life[i] = this.life[l]; this.maxLife[i] = this.maxLife[l]; this.size[i] = this.size[l];
+      this.rot[i] = this.rot[l]; this.vr[i] = this.vr[l];
+      this.kind[i] = this.kind[l]; this.col[i] = this.col[l];
     }
     _burst(x, y, n, color, speed, size, life) {
       n = this._spawnBudget(n);
       for (let i = 0; i < n; i++) {
         const a = fxr(0, TAU), sp = fxr(speed * 0.3, speed);
-        this.parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-                          life: fxr(life * 0.5, life), maxLife: life,
-                          size: fxr(size * 0.6, size), color, kind: 'spark' });
+        this._emit(x, y, Math.cos(a) * sp, Math.sin(a) * sp, fxr(life * 0.5, life), life,
+                   fxr(size * 0.6, size), color, KIND_SPARK, 0, 0);
       }
     }
     _ring(x, y, color, maxR, life) {
       if (this._spawnBudget(1) < 1) return;
-      this.parts.push({ x, y, vx: 0, vy: 0, life, maxLife: life,
-                        size: maxR, color, kind: 'ring' });
+      this._emit(x, y, 0, 0, life, life, maxR, color, KIND_RING, 0, 0);
     }
     _onShot(d) {
       const p = this._game && this._game.player;
@@ -159,21 +202,19 @@
       const n = this._spawnBudget(2 + (d.count || 1));
       for (let i = 0; i < n; i++) {
         const a = base + fxr(-0.4, 0.4), sp = fxr(160, 420);
-        this.parts.push({ x: mx, y: my, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-                          life: fxr(0.05, 0.14), maxLife: 0.14,
-                          size: fxr(1.5, 2.6), color: '#ffe9b0', kind: 'spark' });
+        this._emit(mx, my, Math.cos(a) * sp, Math.sin(a) * sp, fxr(0.05, 0.14), 0.14,
+                   fxr(1.5, 2.6), '#ffe9b0', KIND_SPARK, 0, 0);
       }
       // shell casing, ejected sideways (alternating), spinning as it skids out
       if (this._spawnBudget(1) >= 1) {
         const side = (this._casingSide = -this._casingSide);
         const ex = -p.aimy * side, ey = p.aimx * side;
         const sp = fxr(90, 150);
-        this.parts.push({ x: p.x + ex * p.r, y: p.y + ey * p.r,
-                          vx: ex * sp + fxr(-20, 20) - p.aimx * 30,
-                          vy: ey * sp + fxr(-20, 20) - p.aimy * 30,
-                          life: fxr(0.35, 0.6), maxLife: 0.6, size: 2.2,
-                          color: '#c8a24f', kind: 'casing',
-                          rot: fxr(0, TAU), vr: fxr(-14, 14) });
+        this._emit(p.x + ex * p.r, p.y + ey * p.r,
+                   ex * sp + fxr(-20, 20) - p.aimx * 30,
+                   ey * sp + fxr(-20, 20) - p.aimy * 30,
+                   fxr(0.35, 0.6), 0.6, 2.2, '#c8a24f', KIND_CASING,
+                   fxr(0, TAU), fxr(-14, 14));
       }
     }
     _onHit(d) {
@@ -221,33 +262,71 @@
     // ---- drawing (Shell calls these; world-space inside the camera, then screen) ----
     drawWorld(ctx) {
       const glow = this.quality >= 1.0;
+      const n = this._n, px = this.px, py = this.py, life = this.life, maxLife = this.maxLife,
+            size = this.size, kind = this.kind, col = this.col, pal = this._palette;
       ctx.save();
-      for (const p of this.parts) {
-        const a = Math.max(0, p.life / p.maxLife);
-        if (p.kind === 'ring') {
-          const r = (1 - a) * p.size + 4;
+      // -- non-spark kinds: few per frame, drawn directly --
+      for (let i = 0; i < n; i++) {
+        const k = kind[i];
+        if (k === KIND_SPARK) continue;
+        const a = Math.max(0, life[i] / maxLife[i]);
+        if (k === KIND_RING) {
+          const r = (1 - a) * size[i] + 4;
           ctx.globalAlpha = a * 0.8;
-          ctx.strokeStyle = p.color;
+          ctx.strokeStyle = pal[col[i]];
           ctx.lineWidth = 3 * a + 1;
-          ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.stroke();
-        } else if (p.kind === 'casing') {
-          const rot = p.rot + (p.maxLife - p.life) * p.vr;
+          ctx.beginPath(); ctx.arc(px[i], py[i], r, 0, TAU); ctx.stroke();
+        } else if (k === KIND_CASING) {
+          const rot = this.rot[i] + (maxLife[i] - life[i]) * this.vr[i];
           ctx.globalAlpha = a;
-          ctx.fillStyle = p.color;
-          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(rot);
+          ctx.fillStyle = pal[col[i]];
+          ctx.save(); ctx.translate(px[i], py[i]); ctx.rotate(rot);
           ctx.fillRect(-2.6, -1.1, 5.2, 2.2);
           ctx.restore();
-        } else if (p.kind === 'ghost') {
+        } else {   // ghost
           ctx.globalAlpha = a * 0.35;
-          ctx.fillStyle = p.color;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, TAU); ctx.fill();
-        } else {
-          ctx.globalAlpha = a;
-          if (glow) { ctx.shadowBlur = 8; ctx.shadowColor = p.color; }
-          ctx.fillStyle = p.color;
-          ctx.beginPath(); ctx.arc(p.x, p.y, p.size * a, 0, TAU); ctx.fill();
+          ctx.fillStyle = pal[col[i]];
+          ctx.beginPath(); ctx.arc(px[i], py[i], size[i], 0, TAU); ctx.fill();
+        }
+      }
+      // -- sparks: counting-sort by (color, alpha bucket), one path + fill per bin --
+      const bins = this._binCount, order = this._order;
+      bins.fill(0);
+      for (let i = 0; i < n; i++) {
+        if (kind[i] !== KIND_SPARK) continue;
+        const a = Math.max(0, life[i] / maxLife[i]);
+        const b = Math.min(ALPHA_BUCKETS - 1, (a * ALPHA_BUCKETS) | 0);
+        bins[col[i] * ALPHA_BUCKETS + b + 1]++;
+      }
+      const nb = MAX_COLORS * ALPHA_BUCKETS;
+      for (let k = 1; k <= nb; k++) bins[k] += bins[k - 1];   // prefix → bin starts
+      const total = bins[nb];
+      for (let i = 0; i < n; i++) {
+        if (kind[i] !== KIND_SPARK) continue;
+        const a = Math.max(0, life[i] / maxLife[i]);
+        const b = Math.min(ALPHA_BUCKETS - 1, (a * ALPHA_BUCKETS) | 0);
+        order[bins[col[i] * ALPHA_BUCKETS + b]++] = i;
+      }
+      // after scatter, bins[k] is the END of bin k (== start of k+1)
+      let start = 0;
+      for (let k = 0; k < nb; k++) {
+        const end = bins[k];
+        if (end > start) {
+          const c = (k / ALPHA_BUCKETS) | 0, b = k % ALPHA_BUCKETS;
+          ctx.globalAlpha = (b + 0.5) / ALPHA_BUCKETS;
+          ctx.fillStyle = pal[c];
+          if (glow) { ctx.shadowBlur = 8; ctx.shadowColor = pal[c]; }
+          ctx.beginPath();
+          for (let j = start; j < end; j++) {
+            const i = order[j];
+            const r = size[i] * Math.max(0, life[i] / maxLife[i]);
+            ctx.moveTo(px[i] + r, py[i]);
+            ctx.arc(px[i], py[i], r, 0, TAU);
+          }
+          ctx.fill();
           if (glow) ctx.shadowBlur = 0;
         }
+        start = end;
       }
       ctx.restore();
       this._drawWeapon(ctx);

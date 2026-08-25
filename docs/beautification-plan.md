@@ -281,13 +281,19 @@ still undecided; enemy sprites need an eyeball pass in a live wave.
    shapes remain as the no-asset fallback (and the batch/CI path).
 4. Anchors → baked tier models with pulse loop; delete anchor shadowBlur.
 
-### Phase C — Memory/perf hardening · ~1 session
+### Phase C — Memory/perf hardening · ~1 session — DONE 2026-08-25
+C₁ shipped 08-24. C₂: vfx particle pool is SoA Float32/Uint8 typed arrays
+with a palette-index color table; sparks are counting-sorted per
+(color, alpha bucket) and drawn as one path+fill per bin. C₃: DPR already
+capped at 2; float-text labels are rasterized once per unique (text,color)
+into a small canvas cache (128, cleared on DPR change). Measurement in
+TODOS.md: 240 enemies + 240 particles → p95 2.9 ms procedural, 1.8 ms sprites.
 1. Terrain OffscreenCanvas layer with dirty-tile updates (§5.1).
 2. vfx SoA particle pool + palette batching (§5.2).
 3. DPR cap, scratch-array reuse, cached text popups (§5.3).
 4. **Re-run the 200-enemy profiling from TODOS.md** — this decides Phase D.
 
-### Phase D — WebGL entity layer (conditional)
+### Phase D — WebGL entity layer (conditional) — CLOSED 2026-08-25, not needed
 Only if C's measurement still misses p95 ≤ 15 ms at 200 enemies. The
 `drawEntity()` seam from B becomes the WebGL boundary; at that point evaluate
 drawing live GLBs (Option B) vs atlas quads in WebGL — the latter is the
