@@ -815,15 +815,17 @@ class Shell {
       const spriteMode = this.sprites && this.sprites.ready;
       const glowMul = spriteMode ? 0.55 : 1;
       const r = 18 + anchor.tier * 6;
-      // outer glow
-      ctx.save();
-      ctx.shadowBlur = 20 + anchor.tier * 8;
-      ctx.shadowColor = anchor.tier >= 3 ? '#ff3050' : anchor.tier >= 2 ? '#b07ad6' : '#6a3a6a';
-      ctx.fillStyle = anchor.tier >= 3 ? 'rgba(255,48,80,' + (0.5 * pulse * glowMul) + ')'
-                    : anchor.tier >= 2 ? 'rgba(176,122,214,' + (0.4 * pulse * glowMul) + ')'
-                    : 'rgba(106,58,106,' + (0.4 * pulse * glowMul) + ')';
-      ctx.beginPath(); ctx.arc(wx, wy, r, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
+      // outer glow — radial gradient disc, no shadowBlur (Phase B.4). In sprite
+      // mode the remaining shadowBlur users (sim.js enemy/player draws) are bypassed.
+      const glowR = r + 20 + anchor.tier * 8;
+      const rgb = anchor.tier >= 3 ? '255,48,80' : anchor.tier >= 2 ? '176,122,214' : '106,58,106';
+      const a0 = (anchor.tier >= 3 ? 0.5 : 0.4) * pulse * glowMul;
+      const grad = ctx.createRadialGradient(wx, wy, r * 0.5, wx, wy, glowR);
+      grad.addColorStop(0, 'rgba(' + rgb + ',' + a0 + ')');
+      grad.addColorStop(0.45, 'rgba(' + rgb + ',' + (a0 * 0.45) + ')');
+      grad.addColorStop(1, 'rgba(' + rgb + ',0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.arc(wx, wy, glowR, 0, Math.PI * 2); ctx.fill();
       // shield ring — visible while the surrounding corruption protects the
       // anchor; a dashed hex-ish arc whose opacity tracks shield strength.
       // Purify the field around it to drop the ring, then shots land full.

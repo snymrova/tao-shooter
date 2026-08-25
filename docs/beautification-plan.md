@@ -266,7 +266,13 @@ arbitrary frequency or duration anywhere:
 Voice cap 24 + per-kind throttles; DynamicsCompressor as limiter.
 *Follow-up idea: a director-intensity-driven ambient drone (music proper).*
 
-### Phase B — Asset pipeline + baked low-poly sprites · ~2 sessions
+### Phase B — Asset pipeline + baked low-poly sprites · ~2 sessions — DONE 2026-08-25
+Shipped behind `?sprites=1` (`?hero=knight` swaps the player model). Bake
+tooling is `tools/bake.html` served by `tools/bake-server.js`; models come
+from `tools/fetch-models.sh` (gitignored), atlases live in `assets/atlas/`.
+Anchor glow is a radial-gradient disc now — no `shadowBlur` in the anchor path.
+Open: §7 look-test questions (tint vs per-faction bake, 8 vs 16 dirs) are
+still undecided; enemy sprites need an eyeball pass in a live wave.
 1. Pick 1 player + 3 enemy + 3 anchor models from Kenney/Quaternius/KayKit
    (CC0 only). Manual bake via Sprite Alchemist for a look test **behind a
    `?sprites=1` flag** before building tooling.
