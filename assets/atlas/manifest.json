@@ -1,0 +1,53 @@
+{
+  "cell": 128,
+  "cols": 4,
+  "dirs": 16,
+  "elevationDeg": 58.28,
+  "models": {
+    "player_mage": {
+      "file": "player_mage.png",
+      "clip": "Idle",
+      "sphereR": 2.274
+    },
+    "player_knight": {
+      "file": "player_knight.png",
+      "clip": "Idle",
+      "sphereR": 2.102
+    },
+    "enemy_triangle": {
+      "file": "enemy_triangle.png",
+      "clip": "Idle",
+      "sphereR": 1.335
+    },
+    "enemy_square": {
+      "file": "enemy_square.png",
+      "clip": "Idle",
+      "sphereR": 1.675
+    },
+    "enemy_hexagon": {
+      "file": "enemy_hexagon.png",
+      "clip": "Idle",
+      "sphereR": 1.823
+    },
+    "enemy_elite": {
+      "file": "enemy_elite.png",
+      "clip": "Idle",
+      "sphereR": 1.445
+    },
+    "anchor_t1": {
+      "file": "anchor_t1.png",
+      "clip": null,
+      "sphereR": 1.727
+    },
+    "anchor_t2": {
+      "file": "anchor_t2.png",
+      "clip": null,
+      "sphereR": 2.293
+    },
+    "anchor_t3": {
+      "file": "anchor_t3.png",
+      "clip": null,
+      "sphereR": 2.866
+    }
+  }
+}

@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Tao Shooter sprite bake</title>
+<style>body{background:#111;color:#9ad6b0;font:13px monospace;padding:16px} img{image-rendering:pixelated;border:1px solid #333;margin:4px;width:256px}</style>
+</head>
+<body>
+<h3>Sprite bake — 16 directions @ atan(φ) elevation</h3>
+<div id="log"></div>
+<div id="out"></div>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+
+/* Bake constants — the camera elevation is atan(PHI) = 58.28 deg above the
+ * horizon (the golden gnomon), the project's "natural mathematics" rule
+ * applied to the art pass. 16 yaw steps of 22.5 deg; frame i faces game
+ * angle theta = i*22.5 deg (0 = screen right, y-down clockwise). */
+const PHI = (1 + Math.sqrt(5)) / 2;
+const ELEV = Math.atan(PHI);
+const DIRS = 16, COLS = 4, CELL = 128, MARGIN = 0.94;
+
+const MODELS = [
+  { name: 'player_mage',      file: 'Mage.glb',             anim: /idle/i },
+  { name: 'player_knight',    file: 'Knight.glb',           anim: /idle/i },
+  { name: 'enemy_triangle',   file: 'Skeleton_Minion.glb',  anim: /idle/i },
+  { name: 'enemy_square',     file: 'Skeleton_Warrior.glb', anim: /idle/i },
+  { name: 'enemy_hexagon',    file: 'Skeleton_Mage.glb',    anim: /idle/i },
+  { name: 'enemy_elite',      file: 'Skeleton_Rogue.glb',   anim: /idle/i },
+  { name: 'anchor_t1',        file: 'tree_dead_small.gltf' },
+  { name: 'anchor_t2',        file: 'tree_dead_medium.gltf' },
+  { name: 'anchor_t3',        file: 'tree_dead_large.gltf' },
+];
+
+const logEl = document.getElementById('log');
+const log = (s) => { logEl.innerHTML += s + '<br>'; console.log('[bake] ' + s); };
+
+const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(CELL, CELL);
+renderer.setClearColor(0x000000, 0);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+const scene = new THREE.Scene();
+scene.add(new THREE.HemisphereLight(0xffffff, 0x555577, 1.6));
+const key = new THREE.DirectionalLight(0xffffff, 1.9);
+key.position.set(-1, PHI, 1);            // key light also on the golden slope
+scene.add(key);
+
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+const loader = new GLTFLoader();
+const manifest = { cell: CELL, cols: COLS, dirs: DIRS, elevationDeg: +(ELEV*180/Math.PI).toFixed(2), models: {} };
+
+async function bake(def) {
+  const gltf = await loader.loadAsync('/assets/models/' + def.file);
+  const model = gltf.scene;
+  const group = new THREE.Group();
+  group.add(model);
+  scene.add(group);
+
+  // pose characters mid-idle so limbs are not in bind/T pose
+  let clipName = null;
+  if (def.anim && gltf.animations && gltf.animations.length) {
+    const exact = gltf.animations.find((c) => c.name.toLowerCase() === 'idle');
+    const clip = exact || gltf.animations.find((c) => def.anim.test(c.name)) || gltf.animations[0];
+    clipName = clip.name;
+    const mixer = new THREE.AnimationMixer(model);
+    mixer.clipAction(clip).play();
+    mixer.update(clip.duration * 0.25);
+    model.updateMatrixWorld(true);
+  }
+
+  // center on the bounding sphere; frame every yaw inside the cell
+  const box = new THREE.Box3().setFromObject(model);
+  const center = box.getCenter(new THREE.Vector3());
+  model.position.sub(center);
+  const sphere = box.getBoundingSphere(new THREE.Sphere());
+  const R = sphere.radius / MARGIN;
+  camera.left = -R; camera.right = R; camera.top = R; camera.bottom = -R;
+  const d = R * 4;
+  camera.position.set(0, Math.sin(ELEV) * d, Math.cos(ELEV) * d);
+  camera.lookAt(0, 0, 0);
+  camera.updateProjectionMatrix();
+
+  const atlas = document.createElement('canvas');
+  atlas.width = COLS * CELL; atlas.height = Math.ceil(DIRS / COLS) * CELL;
+  const actx = atlas.getContext('2d');
+  for (let i = 0; i < DIRS; i++) {
+    const theta = i * (Math.PI * 2 / DIRS);
+    group.rotation.y = Math.PI / 2 - theta;   // frame i faces game angle theta
+    renderer.render(scene, camera);
+    actx.drawImage(renderer.domElement, (i % COLS) * CELL, Math.floor(i / COLS) * CELL);
+  }
+  scene.remove(group);
+
+  const blob = await new Promise((res) => atlas.toBlob(res, 'image/png'));
+  await fetch('/assets/atlas/' + def.name + '.png', { method: 'PUT', body: blob });
+  manifest.models[def.name] = { file: def.name + '.png', clip: clipName,
+                                sphereR: +sphere.radius.toFixed(3) };
+  const img = new Image(); img.src = atlas.toDataURL(); document.getElementById('out').appendChild(img);
+  log(def.name + ' — baked from ' + def.file + (clipName ? ' (pose: ' + clipName + ')' : '') +
+      ' anims: [' + (gltf.animations || []).map((c) => c.name).join(', ') + ']');
+}
+
+(async () => {
+  for (const def of MODELS) {
+    try { await bake(def); }
+    catch (e) { log('FAIL ' + def.name + ': ' + e.message); window.__bakeError = String(e); }
+  }
+  await fetch('/assets/atlas/manifest.json', { method: 'PUT',
+    body: JSON.stringify(manifest, null, 2) });
+  log('manifest written. DONE');
+  window.__bakeDone = manifest;
+  document.title = 'BAKE DONE';
+})();
+</script>
+</body>
+</html>

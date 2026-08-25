@@ -3,3 +3,5 @@ node_modules/
 *.png
 *.log
 .gstack/
+assets/models/
+!assets/atlas/*.png

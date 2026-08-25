@@ -308,6 +308,9 @@
 <!-- Render-only procedural audio (Web Audio, 108 Hz / pentatonic / golden ratio).
      Reads the event bus, jitters with fxrand - never touches sim state or RNG. -->
 <script src="sfx.js"></script>
+<!-- Baked low-poly sprite atlases (Phase B look test, ?sprites=1 only).
+     Pure drawImage presentation; procedural shapes remain the fallback. -->
+<script src="sprites.js"></script>
 
 <script>
 "use strict";
@@ -647,8 +650,8 @@ class Shell {
       for (const f of game.floats) f.draw(ctx);
       for (const s of game.shots) s.draw(ctx);
       for (const s of game.enemyShots) s.draw(ctx);
-      for (const e of game.enemies) e.draw(ctx);
-      if (game.state === 'playing') game.player.draw(ctx);
+      for (const e of game.enemies) this.drawEnemy(ctx, e, game);
+      if (game.state === 'playing') this.drawPlayer(ctx, game);
     }
 
     if (this.vfx) this.vfx.drawWorld(ctx);
@@ -751,6 +754,57 @@ class Shell {
   }
 
   // Render corruption anchors on the world
+  // ---- sprite seam (Phase B): baked atlas when ready, procedural fallback.
+  // Facing is derived at draw time (aim vector / vector to player) — the sim
+  // stores no orientation and is never touched.
+  drawEnemy(ctx, e, game) {
+    const sp = this.sprites;
+    if (!sp || !sp.ready) return e.draw(ctx);
+    const p = game.player;
+    const ang = Math.atan2(p.y - e.y, p.x - e.x);
+    const name = e.elite ? 'enemy_elite' : 'enemy_' + (e.shape || 'triangle');
+    const flash = e.hitFlash > 0;
+    const size = e.r * 3.4 * (flash ? 1 + 0.22 * Math.min(1, e.hitFlash / 0.09) : 1);
+    if (e.elite) {   // elite marker: colored ring under the sprite
+      ctx.save(); ctx.strokeStyle = e.color; ctx.globalAlpha = 0.8; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 4, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+    if (!sp.draw(ctx, name, e.x, e.y, ang, size)) return e.draw(ctx);
+    if (flash) {     // impact flash: white pulse over the sprite
+      ctx.save(); ctx.globalAlpha = 0.55 * Math.min(1, e.hitFlash / 0.09);
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    if (e.hp < e.maxHp) {   // hp pip (same as the procedural path)
+      const w = e.r * 2;
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.fillRect(e.x - w/2, e.y - e.r - 9, w, 3);
+      ctx.fillStyle = '#e07a5f';
+      ctx.fillRect(e.x - w/2, e.y - e.r - 9, w * (e.hp / e.maxHp), 3);
+    }
+  }
+
+  drawPlayer(ctx, game) {
+    const sp = this.sprites, p = game.player;
+    if (!sp || !sp.ready) return p.draw(ctx);
+    // keep the aim line from the procedural draw
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,180,84,0.35)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(p.x, p.y);
+    ctx.lineTo(p.x + p.aimx * 30, p.y + p.aimy * 30); ctx.stroke();
+    ctx.restore();
+    if (p.dashActive > 0) {   // dash aura under the sprite
+      ctx.save(); ctx.globalAlpha = 0.35; ctx.fillStyle = '#4fd6ff';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 6, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    const ang = Math.atan2(p.aimy, p.aimx);
+    if (!sp.draw(ctx, this.heroSprite, p.x, p.y, ang, p.r * 4.2)) return p.draw(ctx);
+    if (p.hitFlash > 0) {
+      ctx.save(); ctx.globalAlpha = 0.5; ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+  }
+
   drawAnchors(ctx, game) {
     if (!game.world || !game.world.anchors) return;
     const ts = window.TILE_SIZE || 48;
@@ -758,14 +812,16 @@ class Shell {
       if (anchor.dead) continue;
       const [wx, wy] = game.world.tileToWorld(anchor.col, anchor.row);
       const pulse = Math.sin(game.clock * 3 + anchor.col) * 0.3 + 0.7;
+      const spriteMode = this.sprites && this.sprites.ready;
+      const glowMul = spriteMode ? 0.55 : 1;
       const r = 18 + anchor.tier * 6;
       // outer glow
       ctx.save();
       ctx.shadowBlur = 20 + anchor.tier * 8;
       ctx.shadowColor = anchor.tier >= 3 ? '#ff3050' : anchor.tier >= 2 ? '#b07ad6' : '#6a3a6a';
-      ctx.fillStyle = anchor.tier >= 3 ? 'rgba(255,48,80,' + (0.5 * pulse) + ')'
-                    : anchor.tier >= 2 ? 'rgba(176,122,214,' + (0.4 * pulse) + ')'
-                    : 'rgba(106,58,106,' + (0.4 * pulse) + ')';
+      ctx.fillStyle = anchor.tier >= 3 ? 'rgba(255,48,80,' + (0.5 * pulse * glowMul) + ')'
+                    : anchor.tier >= 2 ? 'rgba(176,122,214,' + (0.4 * pulse * glowMul) + ')'
+                    : 'rgba(106,58,106,' + (0.4 * pulse * glowMul) + ')';
       ctx.beginPath(); ctx.arc(wx, wy, r, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
       // shield ring — visible while the surrounding corruption protects the
@@ -781,11 +837,19 @@ class Shell {
         ctx.beginPath(); ctx.arc(wx, wy, r + 8, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
-      // core
-      ctx.fillStyle = '#ffffff';
-      ctx.globalAlpha = 0.6 * pulse;
-      ctx.beginPath(); ctx.arc(wx, wy, r * 0.3, 0, Math.PI * 2); ctx.fill();
-      ctx.globalAlpha = 1;
+      // core: baked dead-tree sprite when atlases are ready (facing fixed
+      // per anchor from its column — deterministic variety, no per-frame
+      // randomness), procedural white pulse otherwise
+      const spr = this.sprites;
+      const treeDrawn = spr && spr.ready &&
+        spr.draw(ctx, 'anchor_t' + Math.min(3, Math.max(1, anchor.tier)),
+                 wx, wy - r * 0.55, anchor.col * 0.7, r * 5.2);
+      if (!treeDrawn) {
+        ctx.fillStyle = '#ffffff';
+        ctx.globalAlpha = 0.6 * pulse;
+        ctx.beginPath(); ctx.arc(wx, wy, r * 0.3, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
       // hp bar
       if (anchor.hp < anchor.maxHp) {
         const bw = r * 2;
@@ -946,6 +1010,10 @@ document.addEventListener('DOMContentLoaded', () => {
   game.view = shell;          // route the core's UI callbacks into the DOM
   shell.vfx = window.VFX ? window.VFX.create().attach(game) : null;
   shell.sfx = window.SFX ? window.SFX.create().attach(game) : null;
+  // Phase B look test: baked sprites behind ?sprites=1 (?hero=knight to swap)
+  const qs = new URLSearchParams(location.search);
+  shell.sprites = (window.Sprites && qs.get('sprites') === '1') ? window.Sprites.create().load() : null;
+  shell.heroSprite = qs.get('hero') === 'knight' ? 'player_knight' : 'player_mage';
   window.game = game;
   window.shell = shell;
   shell.start();
