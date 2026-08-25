@@ -33,9 +33,10 @@ builds its own `AudioContext` → compressor → `ctx.destination`. A second
   **instead of** `ctx.destination`. Exposes `.stream`. Refactor `_ensureCtx`
   so the graph build (`_buildGraph(ctx, sink)`) is separate from context
   creation so both paths share it.
-- `detach()` — removes the `game.on` handlers (needs `game.off`; check
-  sim.js — if the bus has no `off`, keep handler refs in an array and add
-  `off` to the emitter; it's 5 lines and touches no sim logic).
+- No `detach()` needed: the bus (sim.js:790) has `on`/`emit` only, but the
+  replay `Game` (`g2`) is discarded after the clip, so its listeners die with
+  it. Only the audio graph must be torn down: `master.disconnect()` in
+  `resume()`.
 
 **Change (share.js `makeClip`):**
 - After step 2 (VFX swap): `const clipSfx = liveSfx && liveSfx.ctx && !liveSfx.muted ? Sfx.forRecording(liveSfx, g2) : null`.
@@ -164,7 +165,7 @@ it done, one pass in the Chrome extension on the live page:
 
 | Step | Files | Size | Ships alone? |
 |------|-------|------|--------------|
-| 1 Sound | sfx.js, share.js, (sim.js `off` if missing) | ~80 lines | yes |
+| 1 Sound | sfx.js, share.js | ~80 lines | yes |
 | 2 Container | share.js, share/webm-fix.js | ~170 lines | yes |
 | 3 Best window | share.js, test/ | ~90 lines | yes |
 | 4 9:16 | share.js | ~120 lines | yes |
