@@ -700,6 +700,7 @@ class Shell {
 
     // ---- minimap (screen-space, after camera pop) ----
     this.drawMinimap(game);
+    this.drawBossBar(ctx, game);
 
     // damage vignette + event banners (screen-space)
     if (this.vfx) this.vfx.drawScreen(ctx, this.viewW, this.viewH);
@@ -844,6 +845,21 @@ class Shell {
       ctx.fillStyle = '#e07a5f';
       ctx.fillRect(e.x - w/2, e.y - e.r - 9, w * (e.hp / e.maxHp), 3);
     }
+  }
+
+  // Guardian HP bar (screen-space, top center) while the boss lives.
+  drawBossBar(ctx, game) {
+    const b = game.boss;
+    if (!b || b.dead) return;
+    const w = Math.min(520, this.viewW * 0.5), h = 10;
+    const x = (this.viewW - w) / 2, y = 22;
+    ctx.save();
+    ctx.font = '700 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    ctx.fillStyle = '#ff5a7a'; ctx.fillText('GUARDIAN', this.viewW / 2, y - 3);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
+    ctx.fillStyle = '#5a1f2a'; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = '#ff5a7a'; ctx.fillRect(x, y, w * Math.max(0, b.hp / b.maxHp), h);
+    ctx.restore();
   }
 
   drawPlayer(ctx, game) {

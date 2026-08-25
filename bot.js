@@ -311,11 +311,12 @@
         const dx = p.x - e.x, dy = p.y - e.y;
         const d = len(dx, dy) || 1;
         if (d > cfg.enemyRange) continue;
-        const w = (1 - d / cfg.enemyRange) * (e.ai === 'ranged' ? 0.6 : 1.0);
+        const ranged = e.ai === 'ranged' || e.ai === 'spitter';
+        const w = (1 - d / cfg.enemyRange) * (ranged ? 0.6 : 1.0) * (e.boss ? 1.6 : 1.0);
         ax += (dx / d) * w * cfg.wEnemy;
         ay += (dy / d) * w * cfg.wEnemy;
         const contact = e.r + p.r + cfg.dashEnemyPad;
-        if (d < contact && e.ai !== 'ranged') {
+        if (d < contact && !ranged) {
           imminent = true; dodgeX += dx / d; dodgeY += dy / d;
         }
       }
@@ -818,6 +819,13 @@
         s += (1 - e.hp / e.maxHp) * 40;                    // finish wounded foes
         s += e.dmg * 0.5;                                  // prioritize dangerous
         if (e.ai === 'ranged') s += 45;                    // shooters are persistent
+        if (e.ai === 'spitter') s += 70;                   // it attacks the objective
+        if (e.boss) s += 90;                               // the guardian gates the win
+        if (e.frontShield && e.faceX != null) {            // warden: discount head-on shots
+          const sx = (e.x - p.x) / d, sy = (e.y - p.y) / d;
+          const dot = -sx * e.faceX - sy * e.faceY;
+          if (dot > Math.cos(e.shieldArc)) s -= 30;
+        }
         if (s > bestScore) { bestScore = s; best = e; }
       }
       return best;

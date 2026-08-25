@@ -58,7 +58,7 @@ const REBIRTH_RADIUS     = 360;     // px: range of the Rebirth spread-resistanc
 // (enemy stats, spawn rules, skill math, RNG usage). Replay tokens carry this; a
 // mismatch means an old token would re-sim WRONG, so the renderer refuses it
 // instead of producing a garbage clip. (CQ3)
-const SIM_VERSION = 10;  // Director Tao income floor: easing costs pressure, not progression
+const SIM_VERSION = 11;  // Enemy roster v11: spitter/splitter/shard/warden + Guardian boss
 
 // ---------- RNG ----------
 // mulberry32 — tiny, fast, seedable PRNG. ONE implementation; both the SIM
@@ -201,11 +201,31 @@ function _root() {
 }
 
 // ---------- Enemy archetypes ----------
+// Roster (v11). Each archetype asks a different question of the player:
+//   triangle  swarm pressure           square   tank, contact damage
+//   hexagon   ranged, keeps distance   spitter  lobs corruption seeds at the
+//                                               ground near you — the only
+//                                               enemy that attacks the OBJECTIVE
+//   splitter  dies into two shards     shard    the shards (fast, fragile)
+//   warden    front-facing shield: shots from its facing arc are mostly
+//             blocked — flank it, pierce it, or seek around it
+//   guardian  the boss. Wakes when the LAST anchor first takes damage; charges
+//             and fires radial bursts. Never spawns from pressure.
 const ENEMY_TYPES = {
-  triangle: { shape:'triangle', hp:18,  speed:108, r:13, dmg:10, tao:3, ai:'chase' },
-  square:   { shape:'square',   hp:55,  speed:54,  r:18, dmg:18, tao:6, ai:'chase' },
-  hexagon:  { shape:'hexagon',  hp:34,  speed:46,  r:16, dmg:8,  tao:8, ai:'ranged' },
+  triangle: { shape:'triangle', hp:18,  speed:108, r:13, dmg:10, tao:3,  ai:'chase' },
+  square:   { shape:'square',   hp:55,  speed:54,  r:18, dmg:18, tao:6,  ai:'chase' },
+  hexagon:  { shape:'hexagon',  hp:34,  speed:46,  r:16, dmg:8,  tao:8,  ai:'ranged' },
+  spitter:  { shape:'diamond',  hp:42,  speed:40,  r:15, dmg:6,  tao:9,  ai:'spitter' },
+  splitter: { shape:'pentagon', hp:48,  speed:62,  r:17, dmg:12, tao:7,  ai:'chase', splitInto:'shard', splitCount:2 },
+  shard:    { shape:'shard',    hp:8,   speed:132, r:9,  dmg:5,  tao:1,  ai:'chase' },
+  warden:   { shape:'octagon',  hp:64,  speed:58,  r:19, dmg:10, tao:10, ai:'chase', frontShield:0.7, shieldArc:0.95, turnRate:1.7 },
+  guardian: { shape:'star',     hp:520, speed:66,  r:34, dmg:26, tao:60, ai:'guardian' },
 };
+const SPITTER_RANGE = 300;      // px: holds this distance, lobs seeds inside 1.5x
+const SPITTER_CD = [4.0, 5.4];  // s between seeds
+const GUARDIAN_CHARGE_CD = 3.6; // s between charges (windup 0.45 s, dash 0.4 s)
+const GUARDIAN_BURST_CD  = 4.6; // s between radial bursts (12 shots)
+const GUARDIAN_FIGHT_S   = 22;  // target seconds of sustained player fire to kill it
 const HUES = ['#e0524f', '#4fa3e0', '#5fce7a', '#b07ad6']; // fire / ice / poison / void
 
 // ============================================================
@@ -220,6 +240,14 @@ class Projectile {
     this.dead = false; this.life = 2.2;
   }
   update(dt, game) {
+    // corruption seed (spitter): flies for a fixed time, then lands and
+    // corrupts the tile under it — hitting the player consumes it instead
+    if (this.seed && !this.friendly && game) {
+      this.life -= dt;
+      this.x += this.vx * dt; this.y += this.vy * dt;
+      if (this.life <= 0) { this.dead = true; game.seedLand(this.x, this.y); }
+      return;
+    }
     if (this.homing && this.friendly && game) {
       let best = null, bd = Infinity;
       for (const e of game.enemies) {
@@ -279,15 +307,38 @@ class Enemy {
     this.hp = this.maxHp;
     this.speed = t.speed * (1 + (layer - 1) * 0.06);
     this.dmg = t.dmg; this.tao = t.tao;
+    this.layer = layer;                            // shards inherit the parent's ramp
     this.color = HUES[Math.floor(RNG()*HUES.length)];
     this.dead = false; this.hitFlash = 0; this.fireCd = rand(0.6, 1.6);
     this.spin = rand(0, TAU); this.contactCd = 0;
+    if (t.splitInto)   { this.splitInto = t.splitInto; this.splitCount = t.splitCount; }
+    if (t.frontShield) { this.frontShield = t.frontShield; this.shieldArc = t.shieldArc; this.turnRate = t.turnRate; this.faceA = null; }
+    if (this.ai === 'guardian') {
+      this.boss = true;
+      this.chargeCd = GUARDIAN_CHARGE_CD * 0.6;   // first charge comes early
+      this.burstCd = GUARDIAN_BURST_CD;
+      this.windup = 0; this.dashT = 0; this.dashX = 0; this.dashY = 0;
+    }
   }
   update(dt, game) {
     const p = game.player;
     const dx = p.x - this.x, dy = p.y - this.y;
     const d = Math.hypot(dx, dy) || 1;
     const ux = dx/d, uy = dy/d;
+    if (this.turnRate) {
+      // shield facing turns toward the player at a capped rate — a strafing
+      // player gets around it; a stationary one is always blocked
+      const want = Math.atan2(uy, ux);
+      if (this.faceA == null) this.faceA = want;
+      let da = want - this.faceA;
+      while (da >  Math.PI) da -= TAU;
+      while (da < -Math.PI) da += TAU;
+      const mx = this.turnRate * dt;
+      this.faceA += clamp(da, -mx, mx);
+      this.faceX = Math.cos(this.faceA); this.faceY = Math.sin(this.faceA);
+    } else {
+      this.faceX = ux; this.faceY = uy;           // facing = toward player (draw)
+    }
 
     // terrain speed modifier (sample before moving)
     const fx = terrainAt(game, this.x, this.y);
@@ -309,8 +360,37 @@ class Enemy {
       if (this.fireCd <= 0 && d < 460) {
         this.fireCd = rand(1.3, 2.1);
         const sp = 230;
-        game.enemyShots.add(new Projectile(this.x, this.y, ux*sp, uy*sp, this.dmg, false, this.color, 6));
+        const shot = new Projectile(this.x, this.y, ux*sp, uy*sp, this.dmg, false, this.color, 6);
+        shot.src = 'hexagon';
+        game.enemyShots.add(shot);
       }
+    } else if (this.ai === 'spitter') {
+      // holds range, strafes, and lobs a corruption seed at the ground near
+      // the player: an objective threat, not a health threat
+      const want = SPITTER_RANGE;
+      let mvx = 0, mvy = 0;
+      if (d > want + 40) { mvx = ux; mvy = uy; }
+      else if (d < want - 60) { mvx = -ux; mvy = -uy; }
+      mvx += -uy * 0.35; mvy += ux * 0.35;
+      const m = Math.hypot(mvx, mvy) || 1;
+      moveEntity(game, this, (mvx/m) * this.speed * speedMul * dt,
+                             (mvy/m) * this.speed * speedMul * dt);
+      this.fireCd -= dt;
+      if (this.fireCd <= 0 && d < want * 1.5) {
+        this.fireCd = rand(SPITTER_CD[0], SPITTER_CD[1]);
+        // target: a point near the player, scattered so a moving player is
+        // still hit on the ground — the seed lands at its own life end
+        const tx = p.x + rand(-70, 70), ty = p.y + rand(-70, 70);
+        const ddx = tx - this.x, ddy = ty - this.y;
+        const dd = Math.hypot(ddx, ddy) || 1;
+        const sp = 190;
+        const seed = new Projectile(this.x, this.y, ddx/dd*sp, ddy/dd*sp, this.dmg, false, '#b07ad6', 7);
+        seed.seed = true; seed.life = dd / sp;
+        game.enemyShots.add(seed);
+        game.emit('seedFired', { x: this.x, y: this.y, tx, ty });
+      }
+    } else if (this.ai === 'guardian') {
+      this._updateGuardian(dt, game, d, ux, uy, speedMul);
     } else {
       moveEntity(game, this, ux * this.speed * speedMul * dt,
                              uy * this.speed * speedMul * dt);
@@ -326,13 +406,77 @@ class Enemy {
     if (this.hitFlash > 0) this.hitFlash -= dt;
     if (this.contactCd > 0) this.contactCd -= dt;
   }
+  // Guardian: stalk -> windup (telegraph, stands still) -> charge (dash at the
+  // player's position when the windup began) ; radial burst on its own clock.
+  _updateGuardian(dt, game, d, ux, uy, speedMul) {
+    if (this.dashT > 0) {
+      this.dashT -= dt;
+      moveEntity(game, this, this.dashX * this.speed * 4.2 * dt, this.dashY * this.speed * 4.2 * dt);
+    } else if (this.windup > 0) {
+      this.windup -= dt;
+      if (this.windup <= 0) {
+        this.dashT = 0.4; this.dashX = ux; this.dashY = uy;
+        this.contactCd = 0;                        // the charge itself is the hit
+        game.emit('bossCharge', { x: this.x, y: this.y, ux, uy });
+      }
+    } else {
+      // stalk: close to mid range, orbit a little so it is not a static target
+      let mvx = 0, mvy = 0;
+      if (d > 160) { mvx = ux; mvy = uy; }
+      mvx += -uy * 0.4; mvy += ux * 0.4;
+      const m = Math.hypot(mvx, mvy) || 1;
+      moveEntity(game, this, (mvx/m) * this.speed * speedMul * dt,
+                             (mvy/m) * this.speed * speedMul * dt);
+      this.chargeCd -= dt;
+      if (this.chargeCd <= 0 && d < 520) {
+        this.chargeCd = GUARDIAN_CHARGE_CD + rand(-0.4, 0.4);
+        this.windup = 0.45;
+        game.emit('bossWindup', { x: this.x, y: this.y });
+      }
+    }
+    this.burstCd -= dt;
+    if (this.burstCd <= 0) {
+      this.burstCd = GUARDIAN_BURST_CD;
+      const n = 12, base = rand(0, TAU), sp = 210;
+      for (let i = 0; i < n; i++) {
+        const a = base + i * TAU / n;
+        const shot = new Projectile(this.x, this.y, Math.cos(a)*sp, Math.sin(a)*sp,
+                                    Math.round(this.dmg * 0.45), false, this.color, 7);
+        shot.src = 'boss'; game.enemyShots.add(shot);
+      }
+      game.emit('bossBurst', { x: this.x, y: this.y, count: n });
+    }
+  }
   hurt(amount) {
     this.hp -= amount; this.hitFlash = 0.09;
     if (this.hp <= 0) this.dead = true;
   }
+  // Shield check for a shot travelling (vx, vy): blocked when the shot comes
+  // in against the facing vector within the shield arc. Returns the damage
+  // multiplier (1 = unshielded). Facing is set in update(); a fresh spawn that
+  // has not ticked yet is unshielded.
+  shieldMul(vx, vy) {
+    if (!this.frontShield || this.faceX == null) return 1;
+    const sp = Math.hypot(vx, vy) || 1;
+    const dot = -(vx / sp) * this.faceX - (vy / sp) * this.faceY;   // 1 = head-on
+    return dot > Math.cos(this.shieldArc) ? 1 - this.frontShield : 1;
+  }
   draw(ctx) {
     ctx.save();
-    ctx.translate(this.x, this.y); ctx.rotate(this.spin);
+    ctx.translate(this.x, this.y);
+    // shield arc: drawn in world orientation (facing), before the body spins
+    if (this.frontShield && this.faceX != null) {
+      const fa = Math.atan2(this.faceY, this.faceX);
+      ctx.strokeStyle = '#7ae0ff'; ctx.globalAlpha = 0.85; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(0, 0, this.r + 6, fa - this.shieldArc, fa + this.shieldArc); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    if (this.boss && this.windup > 0) {              // charge telegraph
+      ctx.strokeStyle = '#ff5a5a'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(this.windup * 40);
+      ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(0, 0, this.r + 10, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+    ctx.rotate(this.spin);
     const flash = this.hitFlash > 0;
     // impact pop: brief squash keyed off the existing hitFlash timer (render-only)
     if (flash) {
@@ -340,19 +484,36 @@ class Enemy {
       ctx.scale(1 + 0.22 * f, 1 - 0.12 * f);
     }
     ctx.fillStyle = flash ? '#ffffff' : this.color;
-    ctx.strokeStyle = flash ? '#ffffff' : (this.elite ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.25)');
-    ctx.lineWidth = this.elite ? 4 : 2;
-    ctx.shadowBlur = this.elite ? 26 : 12; ctx.shadowColor = this.color;
+    ctx.strokeStyle = flash ? '#ffffff' : ((this.elite || this.boss) ? 'rgba(255,255,255,0.85)' : 'rgba(255,255,255,0.25)');
+    ctx.lineWidth = (this.elite || this.boss) ? 4 : 2;
+    ctx.shadowBlur = (this.elite || this.boss) ? 26 : 12; ctx.shadowColor = this.color;
     ctx.beginPath();
     const r = this.r;
+    const poly = (n, rad, rot) => {
+      for (let i=0;i<n;i++){ const a=(rot||0) + i*TAU/n; const px=Math.cos(a)*rad, py=Math.sin(a)*rad; i?ctx.lineTo(px,py):ctx.moveTo(px,py);} ctx.closePath();
+    };
     if (this.shape === 'triangle') {
-      for (let i=0;i<3;i++){ const a=-Math.PI/2 + i*TAU/3; const px=Math.cos(a)*r*1.2, py=Math.sin(a)*r*1.2; i?ctx.lineTo(px,py):ctx.moveTo(px,py);} ctx.closePath();
+      poly(3, r*1.2, -Math.PI/2);
     } else if (this.shape === 'square') {
       ctx.rect(-r, -r, r*2, r*2);
+    } else if (this.shape === 'diamond') {          // spitter: tall rhombus
+      ctx.moveTo(0, -r*1.3); ctx.lineTo(r*0.8, 0); ctx.lineTo(0, r*1.3); ctx.lineTo(-r*0.8, 0); ctx.closePath();
+    } else if (this.shape === 'pentagon') {         // splitter
+      poly(5, r*1.1, -Math.PI/2);
+    } else if (this.shape === 'shard') {            // thin sliver
+      ctx.moveTo(0, -r*1.5); ctx.lineTo(r*0.55, r*0.9); ctx.lineTo(-r*0.55, r*0.9); ctx.closePath();
+    } else if (this.shape === 'octagon') {          // warden
+      poly(8, r, Math.PI/8);
+    } else if (this.shape === 'star') {             // guardian: 8-point star
+      for (let i=0;i<16;i++){ const a=i*TAU/16; const rad = (i%2) ? r*0.62 : r; const px=Math.cos(a)*rad, py=Math.sin(a)*rad; i?ctx.lineTo(px,py):ctx.moveTo(px,py);} ctx.closePath();
     } else { // hexagon
-      for (let i=0;i<6;i++){ const a=i*TAU/6; const px=Math.cos(a)*r, py=Math.sin(a)*r; i?ctx.lineTo(px,py):ctx.moveTo(px,py);} ctx.closePath();
+      poly(6, r, 0);
     }
     ctx.fill(); ctx.stroke();
+    if (this.shape === 'star') {                    // boss core
+      ctx.fillStyle = flash ? '#ffffff' : 'rgba(255,255,255,0.35)';
+      ctx.beginPath(); ctx.arc(0, 0, r*0.35, 0, TAU); ctx.fill();
+    }
     ctx.restore();
 
     // hp pip
@@ -511,6 +672,24 @@ class Spawner {
     if (layer >= 3) { const hx = layer - 1; for (let i=0;i<hx;i++) wave.push('hexagon'); }
     for (let i=wave.length-1;i>0;i--){ const j=Math.floor(RNG()*(i+1)); [wave[i],wave[j]]=[wave[j],wave[i]]; }
     return wave;
+  }
+  // Weighted roster by corruption pressure (0..1). `roll` is the caller's
+  // single RNG draw. Weights are per-entry gates + linear ramps so each
+  // archetype phases in as the map degrades:
+  //   triangle always · square >0.4 · hexagon >0.6 (anchors alive) ·
+  //   spitter >0.4 (anchors alive: it feeds them) · splitter >0.45 · warden >0.6
+  static pickType(pressure, anchorCount, roll) {
+    const w = [['triangle', 1.0]];
+    const ramp = (t0, k) => Math.max(0, pressure - t0) * k;
+    if (pressure > 0.4) w.push(['square', ramp(0.4, 1.6)]);
+    if (pressure > 0.6 && anchorCount > 0) w.push(['hexagon', ramp(0.6, 1.4)]);
+    if (pressure > 0.4 && anchorCount > 0) w.push(['spitter', 0.07 + ramp(0.4, 0.35)]);
+    if (pressure > 0.45) w.push(['splitter', 0.06 + ramp(0.45, 0.5)]);
+    if (pressure > 0.6) w.push(['warden', 0.05 + ramp(0.6, 0.4)]);
+    let total = 0; for (const e of w) total += e[1];
+    let x = roll * total;
+    for (const e of w) { x -= e[1]; if (x <= 0) return e[0]; }
+    return w[w.length - 1][0];
   }
   static spawnPos() {
     const ww = worldW(), wh = worldH();
@@ -710,6 +889,9 @@ class Game {
     this._corruptionRate = 1.0;
     this._newAnchors = 0;
     this._purifiedTiles = 0;
+    this._guardianSpawned = false;
+    this.boss = null;
+    this._pendingSpawns = [];
 
     this.emit('runStart', { seed: this._seed });
     this.player.reset();
@@ -1021,10 +1203,10 @@ class Game {
         const hi = dir ? dir.difficulty.spawnMax : 1.2;
         if (this.spawnTimer <= 0) {
           this.spawnTimer = rand(lo, hi);
-          // pick enemy type based on corruption pressure
-          let type = 'triangle';
-          if (pressure > 0.5) { type = rand(0, 1) < pressure - 0.4 ? 'square' : 'triangle'; }
-          if (pressure > 0.7 && anchorCount > 0) { type = rand(0, 1) < pressure - 0.6 ? 'hexagon' : type; }
+          // pick enemy type: weighted roster keyed to corruption pressure.
+          // ONE RNG draw per spawn regardless of which entries are open, so
+          // the roster can grow without reshuffling every later draw.
+          const type = Spawner.pickType(pressure, anchorCount, RNG());
           // spawn near a random corruption tile or edge
           const [sx, sy] = Spawner.spawnPos();
           const diff = 1 + pressure * 3;  // effective difficulty for enemy scaling
@@ -1064,6 +1246,9 @@ class Game {
           let dmg = s.dmg;
           const crit = p.crit > 0 && RNG() < p.crit;
           if (crit) dmg *= 2;
+          const shieldMul = e.shieldMul(s.vx, s.vy);
+          const blocked = shieldMul < 1;
+          dmg *= shieldMul;
           e.hurt(dmg);
           if (s.pierce > 0) { s.pierce--; (s.hitSet || (s.hitSet = new Set())).add(e); }
           else s.dead = true;
@@ -1072,9 +1257,9 @@ class Game {
           const first = !s.hitSet || s.hitSet.size <= 1;
           this.floats.add(new FloatText(
             e.x, e.y - e.r,
-            crit ? Math.round(dmg) + '!' : Math.round(dmg),
-            crit ? '#ff5a5a' : '#ffe6b0'));
-          this.emit('hit', { dmg, etype: e.type, killed: e.dead, crit, weapon: s.wep, first, x: e.x, y: e.y });
+            blocked ? 'blocked' : crit ? Math.round(dmg) + '!' : Math.round(dmg),
+            blocked ? '#7ae0ff' : crit ? '#ff5a5a' : '#ffe6b0'));
+          this.emit('hit', { dmg, etype: e.type, killed: e.dead, crit, blocked, weapon: s.wep, first, x: e.x, y: e.y });
           if (e.dead) this.onKill(e);
           if (s.dead) break;
         }
@@ -1091,6 +1276,10 @@ class Game {
           const hitR = 36;  // anchor hit radius in world pixels
           if (dist2(s.x, s.y, ax, ay) < hitR * hitR) {
             const dealt = anchor.hurt(s.dmg); s.dead = true;
+            // The Guardian wakes the first time the LAST anchor is struck —
+            // once per run, spawned at the anchor's side so the final siege
+            // is a fight, not a chip.
+            if (!this._guardianSpawned && this.world.livingAnchors() === 1) this._spawnGuardian(anchor);
             // shielded hits float grey "RESIST" ticks so the purify-first gate
             // reads as a rule, not a bug
             const resisted = anchor.shield > 0.6;
@@ -1141,7 +1330,7 @@ class Game {
         if (p.hp < before) {
           this.shake = Math.max(this.shake, 4);
           this.breakCombo();
-          this.emit('playerHit', { dmg: s.dmg, hp: p.hp });
+          this.emit('playerHit', { dmg: s.dmg, hp: p.hp, src: s.src || (s.seed ? 'seed' : 'shot') });
         }
       }
     }
@@ -1149,6 +1338,7 @@ class Game {
     for (const f of this.floats) f.update(dt);
 
     // cleanup (pool compaction replaces GC-heavy .filter())
+    this._flushSpawns();
     this.enemyPool.compact();
     this.shotPool.compact();
     this.enemyShotPool.compact();
@@ -1192,7 +1382,69 @@ class Game {
 
     if (p.lifesteal > 0) { p.hp = clamp(p.hp + p.lifesteal, 0, p.maxHp); }
     this.shake = Math.max(this.shake, this.combo >= 8 ? 5 : 3);
-    this.emit('kill', { etype: e.type, elite: !!e.elite, tao: gained, x: e.x, y: e.y, combo: this.combo });
+    this.emit('kill', { etype: e.type, elite: !!e.elite, boss: !!e.boss, tao: gained, x: e.x, y: e.y, combo: this.combo });
+
+    // splitter: sheds shards. Deferred to _flushSpawns so the pool is never
+    // appended to mid-iteration (the shots loop is walking it right now).
+    if (e.splitInto) {
+      const base = rand(0, TAU);
+      for (let i = 0; i < e.splitCount; i++) {
+        const a = base + i * TAU / e.splitCount;
+        const s = new Enemy(e.splitInto, e.x + Math.cos(a) * e.r, e.y + Math.sin(a) * e.r, e.layer);
+        s.color = e.color; s.contactCd = 0.3;
+        this._pendingSpawns.push(s);
+      }
+    }
+    if (e.boss) {
+      this.boss = null;
+      const bounty = 60;
+      p.tao += bounty;
+      this.floats.add(new FloatText(e.x, e.y - 30, 'GUARDIAN FELLED  +' + bounty + ' ☯', '#ffd27a'));
+      this.shake = Math.max(this.shake, 14);
+      this.emit('bossKilled', { x: e.x, y: e.y, bounty });
+    }
+  }
+
+  _flushSpawns() {
+    if (!this._pendingSpawns || !this._pendingSpawns.length) return;
+    for (const s of this._pendingSpawns) this.enemies.add(s);
+    this._pendingSpawns.length = 0;
+  }
+
+  _spawnGuardian(anchor) {
+    this._guardianSpawned = true;
+    const [ax, ay] = this.world.tileToWorld(anchor.col, anchor.row);
+    const a = rand(0, TAU);
+    const e = new Enemy('guardian', ax + Math.cos(a) * 90, ay + Math.sin(a) * 90, 1 + anchor.tier);
+    // HP is budgeted against the player's CURRENT output so the fight lasts
+    // about GUARDIAN_FIGHT_S of sustained fire whatever the build: a flat
+    // number was a 5 s speed bump for a late build and a wall for an early one.
+    const p = this.player;
+    const dps = (p.power * p.projectiles / p.fireDelay) * (1 + p.crit);
+    const hpScale = this.director ? this.director.difficulty.hpScale : 1;
+    e.maxHp = Math.round(clamp(dps * GUARDIAN_FIGHT_S * 0.7, 700, 6000) * hpScale);
+    e.hp = e.maxHp;
+    e.color = '#ff5a7a';
+    this._pendingSpawns.push(e);
+    this.boss = e;
+    this.shake = Math.max(this.shake, 12);
+    this.emit('bossSpawn', { x: e.x, y: e.y, hp: e.maxHp });
+  }
+
+  // A spitter seed reached the ground: corrupt the tile under it (grass or
+  // water only — never through obsidian/lava, and Rebirth resistance applies
+  // like any other spread).
+  seedLand(x, y) {
+    if (!this.world) return;
+    const [c, r] = this.world.coordToTile(x, y);
+    if (!this.world.inBounds(c, r)) return;
+    const rt = _root();
+    const T = rt.TILE; if (!T) return;
+    const t = this.world.getTile(c, r);
+    if (t !== T.GRASS && t !== T.WATER) return;
+    if (RNG() >= this.spreadResistanceAt(c, r)) return;
+    this.world.setTile(c, r, T.CORRUPTION);
+    this.emit('seedLand', { col: c, row: r, x, y });
   }
 
   // Rebirth: corruption spreads 25%/level more slowly within REBIRTH_RADIUS of

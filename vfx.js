@@ -84,6 +84,14 @@
       game.on('kill', (d) => this._onKill(d));
       game.on('chaos', (d) => this._onChaos(d));
       game.on('anchorDestroyed', (d) => this._onAnchor(d));
+      game.on('bossSpawn',  (d) => { this.banner = { text: 'GUARDIAN', sub: 'the last anchor wakes its keeper', color: '#ff5a7a', life: 2.8, maxLife: 2.8 };
+                                     this._ring(d.x, d.y, '#ff5a7a', 220, 0.9); this.zoomPunch = Math.min(1, this.zoomPunch + 0.6); });
+      game.on('bossWindup', (d) => this._ring(d.x, d.y, '#ff5a5a', 70, 0.45));
+      game.on('bossBurst',  (d) => this._ring(d.x, d.y, '#ff9a5a', 60, 0.3));
+      game.on('bossKilled', (d) => { this.banner = { text: 'GUARDIAN FELLED', sub: 'finish the anchor', color: '#ffd27a', life: 2.6, maxLife: 2.6 };
+                                     this._burst(d.x, d.y, 40, '#ffd27a', 380, 5, 1.0); this._ring(d.x, d.y, '#ffd27a', 160, 0.7);
+                                     this.zoomPunch = Math.min(1, this.zoomPunch + 0.8); });
+      game.on('seedLand',   (d) => this._burst(d.x, d.y, 7, '#b07ad6', 110, 2.5, 0.5));
       game.on('dash', () => this._onDash());
       game.on('contact', (d) => this._pulse(d.dmg));
       game.on('playerHit', (d) => this._pulse(d.dmg));

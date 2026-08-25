@@ -31,7 +31,7 @@
     dangerRadius: 55,      // px: a threat this close counts as "in danger"
   };
 
-  const ENEMY_KINDS = ['triangle', 'square', 'hexagon'];
+  const ENEMY_KINDS = ['triangle', 'square', 'hexagon', 'spitter', 'splitter', 'shard', 'warden', 'guardian'];
 
   class Telemetry {
     constructor(cfg) {
@@ -72,6 +72,8 @@
       game.on('playerHit',    (d) => this._onDamage(d));
       game.on('buy',          (d) => this._onBuy(d));
       game.on('chaos',        (d) => this._onChaos(d));
+      game.on('bossSpawn',    (d) => { const r = this.current; if (r) r.chaos.bossSpawns++; this._logEvent('bossSpawn', d); });
+      game.on('bossKilled',   (d) => this._logEvent('bossKilled', d));
       game.on('terrainDamage', (d) => this._onTerrainDamage(d));
       return this;
     }
@@ -97,7 +99,7 @@
         cleanPct: 0,
         purifiedTiles: 0,
         anchorsDestroyed: 0,
-        chaos: { surges: 0, elites: 0, eliteKills: 0 },
+        chaos: { surges: 0, elites: 0, eliteKills: 0, bossSpawns: 0, bossKills: 0 },
         // render/vfx frame-time stats (browser live loop only; zeroed headless).
         // Fed by Shell via renderFrame(ms, quality) each rAF — the audit trail
         // for the step-4 juice pass: did the VFX blow the frame budget?
@@ -285,6 +287,7 @@
       if (r.kills[d.etype] == null) r.kills[d.etype] = 0;
       r.kills[d.etype]++; r.kills.total++;
       if (d.elite) r.chaos.eliteKills++;
+      if (d.boss) r.chaos.bossKills++;
       if (d.combo && d.combo > r.bestCombo) r.bestCombo = d.combo;
       this._logEvent('kill', d);
     }

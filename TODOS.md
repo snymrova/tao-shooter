@@ -28,6 +28,28 @@
 - **Result:** skill=1 10/10 wins, 0 timeouts (was 8/10 with ~20% timing out at
   300s), median 154s — inside the 150-200s band. See balance-log.md.
 
+### Enemy roster v11 — SHIPPED 2026-08-25 (SIM_VERSION 11)
+- **What:** spitter (holds range, lobs corruption seeds — the only enemy that
+  attacks the objective), splitter → 2 shards on kill, warden (front shield
+  blocks 70% inside a 0.95 rad arc, facing turns at 1.7 rad/s so strafing
+  flanks it), and the **Guardian** boss: wakes the first time the LAST living
+  anchor is struck, HP budgeted to the player's current DPS (~22 s of fire,
+  clamp 700–6000), windup→charge + 12-shot radial burst, +60 ☯ bounty.
+  `Spawner.pickType` is a single-draw weighted roster keyed to pressure.
+- **Balance (20 seeds, vs 09:38 v10 baseline):** skill=1 20/20 median
+  95→107 s; 0.6 16/20 (0 deaths, median 150→197 s); 0.3 10→9/20. Isolation
+  run showed spitter costs ~3 low-skill wins (corruption spiral → timeouts) and
+  splitter+warden ~3 (deaths); the Guardian costs nothing at the floor.
+  See balance-log.md "Roster v11 tune".
+- **Follow-ups:**
+  - Bake sprites for the four new archetypes (they render as procedural
+    vectors next to sprite-drawn triangles/squares/hexagons — visible style
+    clash under the default sprite look).
+  - Bot does not flank wardens deliberately (only discounts them as targets);
+    a strafe-around behaviour would lift the 0.6/0.3 floors a little.
+  - Guardian has no phase change; a sub-50% enrage (faster charge cadence) is
+    the obvious next beat.
+
 ### Mouse aim quantization
 - **What:** Quantize mouseX/mouseY at the source (Shell + bot) to reduce replay token size
 - **Why:** Tokens store aim full-precision — every frame change adds a float pair. Quantizing

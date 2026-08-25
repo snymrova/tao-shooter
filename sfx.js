@@ -89,6 +89,9 @@
       game.on('shotFired',       (d) => this._shot(d));
       game.on('hit',             (d) => this._hit(d));
       game.on('kill',            (d) => this._kill(d));
+      game.on('bossSpawn',       () => this._boss());
+      game.on('bossWindup',      () => this._bossWindup());
+      game.on('seedLand',        () => this._seedLand());
       game.on('dash',            ()  => this._dash());
       game.on('contact',         (d) => this._hurt(d.dmg));
       game.on('playerHit',       (d) => this._hurt(d.dmg));
@@ -241,6 +244,23 @@
                     peak: 0.10, attack: 0.004 });
       if (d.elite) this._tone({ type: 'sine', f0: ROOT / 2, f1: ROOT / 4,
                                 peak: 0.20, attack: 0.006, decay: 0.30 });
+    }
+
+    _boss() {
+      if (!this._ok('boss', 0.5)) return;
+      // Guardian wake: sub-root drone with an octave rise — the only voice
+      // below the root in the whole palette, so it reads as "something bigger".
+      this._tone({ type: 'sine', f0: ROOT / 4, f1: ROOT / 2, peak: 0.28, attack: 0.05, decay: 1.2 });
+      this._tone({ type: 'triangle', f0: ROOT / 2, f1: ROOT, peak: 0.14, attack: 0.10, decay: 0.9 });
+    }
+
+    _bossWindup() {
+      if (!this._ok('bossWindup', 0.2)) return;
+      this._tone({ type: 'sawtooth', f0: ROOT, f1: ROOT * 2, peak: 0.10, attack: 0.02, decay: 0.40 });
+    }
+    _seedLand() {
+      if (!this._ok('seedLand', 0.08)) return;
+      this._noise({ dur: 0.12, type: 'lowpass', f0: 600, f1: 200, Q: 0.8, peak: 0.07, attack: 0.005 });
     }
 
     _dash() {
