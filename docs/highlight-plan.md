@@ -42,7 +42,7 @@ builds its own `AudioContext` → compressor → `ctx.destination`. A second
 - After step 2 (VFX swap): `const clipSfx = liveSfx && liveSfx.ctx && !liveSfx.muted ? Sfx.forRecording(liveSfx, g2) : null`.
 - `for (t of clipSfx.stream.getAudioTracks()) stream.addTrack(t)`; pass
   `audioBitsPerSecond: AUDIO_BPS` to the recorder (mirrors `_startRec`).
-- In `resume()` / `finally`: `clipSfx.detach()`, disconnect its master.
+- In `resume()` / `finally`: `clipSfx.master.disconnect()`; drop the reference.
 - Note `mime` must be an audio‑capable profile — `pickMime()` already prefers
   `vp9,opus`; if the chosen mime has no audio codec (bare `video/webm`), still
   works: MediaRecorder picks a default.
