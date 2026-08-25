@@ -122,3 +122,5 @@
 ### ~~Telemetry batch isolation~~ — RESOLVED 2026-08-23
 - `harness.batch` now calls `Telemetry.reset()` before starting, so a live run
   in flight no longer inflates `batch(n)` to `n+1` runs.
+
+- Highlight clip roadmap: see docs/highlight-plan.md (sound → container → best-window → 9:16 → browser pass)
