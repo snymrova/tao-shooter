@@ -42,9 +42,13 @@
   splitter+warden ~3 (deaths); the Guardian costs nothing at the floor.
   See balance-log.md "Roster v11 tune".
 - **Follow-ups:**
-  - Bake sprites for the four new archetypes (they render as procedural
-    vectors next to sprite-drawn triangles/squares/hexagons — visible style
-    clash under the default sprite look).
+  - ~~Bake sprites for the new archetypes~~ — DONE 2026-08-25. spitter →
+    Rogue_Hooded (Throw pose), splitter → Halloween `coffin`, shard → `bone_A`,
+    warden → Skeleton_Warrior in `Blocking` pose with a cyan tint (bake.html
+    `tint`), guardian → Barbarian. `drawEnemy` now also draws the warden
+    shield arc and the Guardian windup ring in sprite mode (they were
+    procedural-only), and wardens face their sim facing so the baked shield
+    lines up with the blocking arc.
   - Bot does not flank wardens deliberately (only discounts them as targets);
     a strafe-around behaviour would lift the 0.6/0.3 floors a little.
   - Guardian has no phase change; a sub-50% enrage (faster charge cadence) is

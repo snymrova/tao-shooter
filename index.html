@@ -824,13 +824,25 @@ class Shell {
     const sp = this.sprites;
     if (!sp || !sp.ready) return e.draw(ctx);
     const p = game.player;
-    const ang = Math.atan2(p.y - e.y, p.x - e.x);
+    // wardens face where their shield points (sim-owned facing, so the baked
+    // shield-up pose lines up with the blocking arc); everyone else faces the player
+    const ang = (e.frontShield && e.faceX != null) ? Math.atan2(e.faceY, e.faceX)
+              : Math.atan2(p.y - e.y, p.x - e.x);
     const name = e.elite ? 'enemy_elite' : 'enemy_' + (e.shape || 'triangle');
     const flash = e.hitFlash > 0;
     const size = e.r * 3.4 * (flash ? 1 + 0.22 * Math.min(1, e.hitFlash / 0.09) : 1);
     if (e.elite) {   // elite marker: colored ring under the sprite
       ctx.save(); ctx.strokeStyle = e.color; ctx.globalAlpha = 0.8; ctx.lineWidth = 3;
       ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 4, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+    }
+    // gameplay-critical telegraphs the procedural path draws — kept identical here
+    if (e.frontShield && e.faceX != null) {   // warden shield arc
+      ctx.save(); ctx.strokeStyle = '#7ae0ff'; ctx.globalAlpha = 0.85; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 6, ang - e.shieldArc, ang + e.shieldArc); ctx.stroke(); ctx.restore();
+    }
+    if (e.boss && e.windup > 0) {             // guardian charge telegraph
+      ctx.save(); ctx.strokeStyle = '#ff5a5a'; ctx.globalAlpha = 0.6 + 0.4 * Math.sin(e.windup * 40);
+      ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(e.x, e.y, e.r + 10, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
     }
     if (!sp.draw(ctx, name, e.x, e.y, ang, size)) return e.draw(ctx);
     if (flash) {     // impact flash: white pulse over the sprite

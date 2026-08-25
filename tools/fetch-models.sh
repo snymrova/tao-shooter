@@ -12,12 +12,14 @@ SKE="https://raw.githubusercontent.com/KayKit-Game-Assets/KayKit-Character-Pack-
 DUN="https://raw.githubusercontent.com/KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0/main/addons/kaykit_dungeon_remastered/Assets/gltf"
 curl -sfLO "$ADV/Mage.glb" &
 curl -sfLO "$ADV/Knight.glb" &
+curl -sfLO "$ADV/Barbarian.glb" &      # guardian boss
+curl -sfLO "$ADV/Rogue_Hooded.glb" &   # spitter
 curl -sfLO "$SKE/Skeleton_Minion.glb" &
 curl -sfLO "$SKE/Skeleton_Warrior.glb" &
 curl -sfLO "$SKE/Skeleton_Mage.glb" &
 curl -sfLO "$SKE/Skeleton_Rogue.glb" &
 HAL="https://raw.githubusercontent.com/KayKit-Game-Assets/KayKit-Halloween-Bits-1.0/main/addons/kaykit_halloween_bits/Assets/gltf"
-for f in tree_dead_small tree_dead_medium tree_dead_large; do
+for f in tree_dead_small tree_dead_medium tree_dead_large coffin bone_A; do
   curl -sfLO "$HAL/$f.gltf" & curl -sfLO "$HAL/$f.bin" &
 done
 curl -sfLO "$HAL/halloweenbits_texture.png" &

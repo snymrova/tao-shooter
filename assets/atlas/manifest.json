@@ -34,6 +34,31 @@
       "clip": "Idle",
       "sphereR": 1.445
     },
+    "enemy_diamond": {
+      "file": "enemy_diamond.png",
+      "clip": "Throw",
+      "sphereR": 1.992
+    },
+    "enemy_pentagon": {
+      "file": "enemy_pentagon.png",
+      "clip": null,
+      "sphereR": 1.92
+    },
+    "enemy_shard": {
+      "file": "enemy_shard.png",
+      "clip": null,
+      "sphereR": 0.393
+    },
+    "enemy_octagon": {
+      "file": "enemy_octagon.png",
+      "clip": "Blocking",
+      "sphereR": 1.718
+    },
+    "enemy_star": {
+      "file": "enemy_star.png",
+      "clip": "Idle",
+      "sphereR": 1.783
+    },
     "anchor_t1": {
       "file": "anchor_t1.png",
       "clip": null,

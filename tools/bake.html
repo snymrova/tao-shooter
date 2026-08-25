@@ -28,12 +28,19 @@ const ELEV = Math.atan(PHI);
 const DIRS = 16, COLS = 4, CELL = 128, MARGIN = 0.94;
 
 const MODELS = [
-  { name: 'player_mage',      file: 'Mage.glb',             anim: /idle/i },
-  { name: 'player_knight',    file: 'Knight.glb',           anim: /idle/i },
-  { name: 'enemy_triangle',   file: 'Skeleton_Minion.glb',  anim: /idle/i },
-  { name: 'enemy_square',     file: 'Skeleton_Warrior.glb', anim: /idle/i },
-  { name: 'enemy_hexagon',    file: 'Skeleton_Mage.glb',    anim: /idle/i },
-  { name: 'enemy_elite',      file: 'Skeleton_Rogue.glb',   anim: /idle/i },
+  { name: 'player_mage',      file: 'Mage.glb',             anim: /^idle$/i },
+  { name: 'player_knight',    file: 'Knight.glb',           anim: /^idle$/i },
+  { name: 'enemy_triangle',   file: 'Skeleton_Minion.glb',  anim: /^idle$/i },
+  { name: 'enemy_square',     file: 'Skeleton_Warrior.glb', anim: /^idle$/i },
+  { name: 'enemy_hexagon',    file: 'Skeleton_Mage.glb',    anim: /^idle$/i },
+  { name: 'enemy_elite',      file: 'Skeleton_Rogue.glb',   anim: /^idle$/i },
+  // roster v11 (SIM_VERSION 11) — the model is chosen for the silhouette the
+  // procedural shape was standing in for
+  { name: 'enemy_diamond',    file: 'Rogue_Hooded.glb',     anim: /^throw$/i },            // spitter: hooded lobber
+  { name: 'enemy_pentagon',   file: 'coffin.gltf' },                                       // splitter: a coffin that bursts into bones
+  { name: 'enemy_shard',      file: 'bone_A.gltf' },                                       // shard: one bone
+  { name: 'enemy_octagon',    file: 'Skeleton_Warrior.glb', anim: /^blocking$/i, tint: 0x8fe8ff }, // warden: shield up, cyan
+  { name: 'enemy_star',       file: 'Barbarian.glb',        anim: /^idle$/i },             // guardian boss
   { name: 'anchor_t1',        file: 'tree_dead_small.gltf' },
   { name: 'anchor_t2',        file: 'tree_dead_medium.gltf' },
   { name: 'anchor_t3',        file: 'tree_dead_large.gltf' },
@@ -60,6 +67,15 @@ const manifest = { cell: CELL, cols: COLS, dirs: DIRS, elevationDeg: +(ELEV*180/
 async function bake(def) {
   const gltf = await loader.loadAsync('/assets/models/' + def.file);
   const model = gltf.scene;
+  if (def.tint) {   // multiply the base colour so a reused mesh reads as a new archetype
+    const tint = new THREE.Color(def.tint);
+    model.traverse((o) => {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      o.material = mats.length === 1 ? mats[0].clone() : mats.map((m) => m.clone());
+      (Array.isArray(o.material) ? o.material : [o.material]).forEach((m) => { if (m.color) m.color.multiply(tint); });
+    });
+  }
   const group = new THREE.Group();
   group.add(model);
   scene.add(group);
@@ -67,8 +83,10 @@ async function bake(def) {
   // pose characters mid-idle so limbs are not in bind/T pose
   let clipName = null;
   if (def.anim && gltf.animations && gltf.animations.length) {
-    const exact = gltf.animations.find((c) => c.name.toLowerCase() === 'idle');
-    const clip = exact || gltf.animations.find((c) => def.anim.test(c.name)) || gltf.animations[0];
+    // the model's requested pose wins; a plain 'Idle' clip is the fallback
+    const clip = gltf.animations.find((c) => def.anim.test(c.name))
+              || gltf.animations.find((c) => c.name.toLowerCase() === 'idle')
+              || gltf.animations[0];
     clipName = clip.name;
     const mixer = new THREE.AnimationMixer(model);
     mixer.clipAction(clip).play();
