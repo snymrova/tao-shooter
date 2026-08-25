@@ -304,7 +304,21 @@ biggest measurable win and is independent. If the current p95 21.7 ms feels
 bad *today*, do C₁ first; the plan above orders by visible-payoff-per-effort
 instead.
 
-## 7. Open questions (decide before Phase B)
+## 7. Open questions — DECIDED 2026-08-25 (launch)
+
+Sprites are the default look as of launch (`?sprites=0` = procedural fallback,
+which also remains the batch/CI path). Decisions, in order:
+1. **Tint layers over neutral bakes** — atlases stay faction-neutral (elite =
+   colored ring, hit = white pulse); no per-faction bakes. Halves atlas memory
+   and the look test read fine in a live wave.
+2. **16 directions** everywhere — already baked; at 758 KB total atlas the
+   memory argument for 8 never materialised.
+3. Title/summary art pass: **no** static hero image. The end screens got a
+   share card built from the run's own frozen final frame instead (share.js),
+   which is both cheaper and a better launch asset.
+4. **CC0-only** (Kenney / Quaternius / KayKit). No attribution plumbing.
+
+Original questions, kept for the record:
 
 1. **Silhouette language:** keep the current faction color-coding (enemies
    red-ish, player jade?) as tint layers over neutral bakes, or bake colored

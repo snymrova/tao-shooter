@@ -73,6 +73,26 @@
   }
   .btn:hover { filter: brightness(1.18); transform: translateY(-1px); }
   .btn:active { transform: translateY(1px); }
+  .btn.small { font-size: 12px; padding: 8px 16px; letter-spacing: 2px; }
+  .btn.small:not(.primary) { background: #1c1a22; color: var(--ink); border: 1px solid #36323c; }
+  .btn:disabled { opacity: 0.5; cursor: default; transform: none; filter: none; }
+
+  /* ---- share (end screens) ---- */
+  .share { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 10px 0 4px; }
+  .share-card { width: min(420px, 80vw); border: 1px solid #36323c; border-radius: 6px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.6); }
+  .share-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .share-toast { color: var(--yin); font-size: 12px; letter-spacing: 1px; min-height: 16px; opacity: 0; transition: opacity 0.2s; }
+  .share-toast.on { opacity: 1; }
+  .opt { color: var(--ink-dim); font-size: 12px; letter-spacing: 1px; margin-top: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 8px; }
+  .opt input { accent-color: #e07a5f; }
+  .challenge { margin-top: 10px; padding: 8px 16px; border: 1px solid rgba(79,214,255,0.4);
+    background: rgba(79,214,255,0.08); border-radius: 10px; color: var(--yin); font-size: 13px; letter-spacing: 1px; }
+  #recDot { display: none; position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 6;
+    pointer-events: none; color: #e07a5f; font-size: 11px; letter-spacing: 3px; text-transform: uppercase;
+    animation: recblink 1.2s steps(1) infinite; }
+  @keyframes recblink { 50% { opacity: 0.25; } }
 
   .controls { color: var(--ink-dim); font-size: 13px; line-height: 1.9; margin-top: 22px; letter-spacing: 1px; }
   .controls kbd {
@@ -241,6 +261,8 @@
     </div>
   </div>
 
+  <div id="recDot">● Rec</div>
+
   <!-- Title -->
   <div class="screen active" id="titleScreen">
     <h1>Tao Shooter</h1>
@@ -259,7 +281,9 @@
       <kbd>1</kbd>-<kbd>6</kbd> tools &nbsp;·&nbsp; <kbd>0</kbd> weapon &nbsp;·&nbsp;
       <kbd>T</kbd> skill tree &nbsp;&#183;&nbsp; <kbd>M</kbd> sound
     </div>
+    <div class="challenge" id="challengeNote" style="display:none"></div>
     <button class="btn" id="startBtn">Begin</button>
+    <label class="opt" id="recOpt"><input type="checkbox" id="recToggle"> Record my run (video, saved at the end)</label>
     <div class="controls" id="titleBests"></div>
   </div>
 
@@ -281,6 +305,7 @@
     <div class="stat-line">Territory secured <b id="goClean">0</b>% · Essence harvested <b id="goTao">0</b></div>
     <div class="summary" id="goSummary"></div>
     <div class="ach" id="goAch"></div>
+    <div class="share" id="goShare"></div>
     <button class="btn" id="retryBtn">Restart</button>
   </div>
 
@@ -291,6 +316,7 @@
     <div class="stat-line">Territory secured <b id="vicPct">0</b>% · Essence harvested <b id="vicTao">0</b></div>
     <div class="summary" id="vicSummary"></div>
     <div class="ach" id="vicAch"></div>
+    <div class="share" id="vicShare"></div>
     <button class="btn" id="winBtn">Play Again</button>
   </div>
 </div>
@@ -311,6 +337,9 @@
 <!-- Baked low-poly sprite atlases (Phase B look test, ?sprites=1 only).
      Pure drawImage presentation; procedural shapes remain the fallback. -->
 <script src="sprites.js"></script>
+<!-- Virality layer: share card, challenge link, opt-in run recording.
+     Presentation-only; reads the event bus + finished run stats. -->
+<script src="share.js"></script>
 
 <script>
 "use strict";
@@ -499,6 +528,7 @@ class Shell {
           list.map(a => '<span class="ach-pill" title="' + a.desc + '">✦ ' + a.name + '</span>').join('')
         : '';
     }
+    if (this.share) this.share.renderEnd(document.getElementById(prefix + 'Share'), game, run);
     this.updateTitleBests(game);
   }
 
@@ -1020,9 +1050,17 @@ class Shell {
 
   bindUI() {
     const game = this.game;
-    document.getElementById('startBtn').onclick   = () => game.startRun();
-    document.getElementById('retryBtn').onclick   = () => game.startRun();
-    document.getElementById('winBtn').onclick     = () => game.startRun();
+    // A challenge link (?seed=N) pins EVERY run of this page to that seed, so
+    // Restart / Play Again stay an honest rematch on the same world.
+    const begin = () => {
+      if (this.share && this.share.challengeSeed != null) game.useSeed(this.share.challengeSeed);
+      game.startRun();
+    };
+    document.getElementById('startBtn').onclick   = begin;
+    document.getElementById('retryBtn').onclick   = begin;
+    document.getElementById('winBtn').onclick     = begin;
+    const recT = document.getElementById('recToggle');
+    if (recT) recT.onchange = () => { if (this.share) this.share.setRecord(recT.checked); };
     document.getElementById('descendBtn').onclick = () => game.closeTree();
 
     // The tool slots render a `.selected` state, so they read as buttons — they
@@ -1044,10 +1082,25 @@ document.addEventListener('DOMContentLoaded', () => {
   game.view = shell;          // route the core's UI callbacks into the DOM
   shell.vfx = window.VFX ? window.VFX.create().attach(game) : null;
   shell.sfx = window.SFX ? window.SFX.create().attach(game) : null;
-  // Phase B look test: baked sprites behind ?sprites=1 (?hero=knight to swap)
+  // Baked low-poly sprites are the default look (?sprites=0 for the procedural
+  // shapes, ?hero=knight to swap the player model). If the atlases fail to
+  // load, drawEntity falls back to shapes automatically.
   const qs = new URLSearchParams(location.search);
-  shell.sprites = (window.Sprites && qs.get('sprites') === '1') ? window.Sprites.create().load() : null;
+  shell.sprites = (window.Sprites && qs.get('sprites') !== '0') ? window.Sprites.create().load() : null;
   shell.heroSprite = qs.get('hero') === 'knight' ? 'player_knight' : 'player_mage';
+  // Virality layer: share card + challenge link + opt-in recording.
+  shell.share = window.Share ? window.Share.create().attach(game, shell) : null;
+  if (shell.share) {
+    const recT = document.getElementById('recToggle'), recOpt = document.getElementById('recOpt');
+    if (recT) recT.checked = shell.share.wantRecord;
+    if (recOpt && !shell.share.canRecord) recOpt.style.display = 'none';
+    const note = document.getElementById('challengeNote');
+    if (note && shell.share.challengeSeed != null) {
+      note.style.display = '';
+      note.innerHTML = '⚔ Challenge accepted — world <b>#' + shell.share.challengeSeed + '</b>' +
+        (shell.share.challengeMastery != null ? ' · beat Mastery <b>' + shell.share.challengeMastery + '</b>' : '');
+    }
+  }
   window.game = game;
   window.shell = shell;
   shell.start();
