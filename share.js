@@ -13,14 +13,27 @@
  *   Run recording  — opt-in (remembered): canvas.captureStream + the SFX master
  *                    bus → WebM/MP4 via MediaRecorder; download at run end.
  *                    Captures the canvas only (the skill-tree overlay is DOM).
+ *   Highlight clip — the last 20 s of the run, rendered AFTER the fact from the
+ *                    replay token (replay.js Recorder → ReplayController): the
+ *                    sim is deterministic, so we re-simulate to T-20s headless,
+ *                    then draw the tail through the live Shell at real time
+ *                    while a MediaRecorder captures it. Costs nothing during
+ *                    play — no chunks in RAM, no opt-in — and works for every
+ *                    run. Silent (SFX is bound to the live game), which is how
+ *                    Reels/TikTok clips get used anyway (music goes on top).
  * ========================================================================== */
 (function () {
   'use strict';
 
   const root = (typeof window !== 'undefined') ? window : globalThis;
   const REC_KEY = 'taoshooter.record';
-  const MAX_REC_MS = 12 * 60 * 1000;      // hard stop: a 12-min run is ~500 MB at 6 Mbps
-  const CARD_W = 1200, CARD_H = 630;
+  const MAX_REC_MS = 12 * 60 * 1000;      // hard stop: a 12-min run is ~270 MB at 3 Mbps
+  // 3 Mbps is plenty for a flat-shaded 1080p canvas (VP9) and halves the
+  // in-RAM chunk buffer: ~23 MB/min instead of ~46.
+  const VIDEO_BPS = 3e6, AUDIO_BPS = 128e3;
+  const HL_SECONDS = 20;                  // highlight clip length (tail of the run)
+  const CARD_W = 1200, CARD_H = 630;      // landscape: OG / X / Discord
+  const STORY_W = 1080, STORY_H = 1920;   // portrait 9:16: Stories / Reels / TikTok / Status
 
   const MIME_PREFS = [
     'video/webm;codecs=vp9,opus',
@@ -47,6 +60,8 @@
       this.videoBlob = null; this.videoUrl = null; this.videoExt = 'webm';
       this.rec = null; this._chunks = []; this._recTimer = null; this._audioDest = null;
       this.recording = false;
+      this.recorder = null; this.token = null;     // replay token of the last run (highlight source)
+      this.clipBlob = null; this.clipUrl = null; this.clipBusy = false;
       this.wantRecord = false;
       try { this.wantRecord = localStorage.getItem(REC_KEY) === '1'; } catch (e) {}
       this.canRecord = !!(root.MediaRecorder && HTMLCanvasElement.prototype.captureStream && pickMime());
@@ -63,7 +78,14 @@
     attach(game, shell) {
       this.game = game; this.shell = shell;
       game.on('gameStart', () => {
-        this.snapshot = null; this.endKind = null; this._dropVideo();
+        this.snapshot = null; this.endKind = null; this._dropVideo(); this._dropClip();
+        // Always record the input token: it is tens of KB and is what the
+        // highlight clip (and, later, ?replay= links) are rendered from.
+        // gameStart fires inside startRun() before the first update, so the
+        // recorder sees every playing step.
+        this.token = null;
+        if (this.recorder) this.recorder.stop();
+        this.recorder = root.Recorder ? new root.Recorder(game).start() : null;
         if (this.wantRecord) this._startRec();
       });
       game.on('victory',  () => this._end('victory'));
@@ -87,6 +109,92 @@
         this.snapshot = c;
       }
       this._stopRec();
+      if (this.recorder) { this.recorder.stop(); this.token = this.recorder.token({ kind }); }
+    }
+
+    // ---- highlight clip (replay-rendered tail) ----------------------------------------
+    get canClip() {
+      return !!(this.canRecord && this.token && this.token.steps > 0 && root.Game && root.ReplayController);
+    }
+
+    // Re-simulates the recorded run to (end - HL_SECONDS), then plays the tail
+    // through the Shell at real time under a MediaRecorder. Pauses the live
+    // rAF loop while it draws (the end screen is DOM, so the player keeps
+    // seeing it), then hands the loop back. onProgress(text) drives the button.
+    async makeClip(onProgress) {
+      if (!this.canClip || this.clipBusy) return null;
+      const say = onProgress || (() => {});
+      const shell = this.shell, tok = this.token;
+      this.clipBusy = true;
+      const yieldFrame = () => new Promise((r) => setTimeout(r, 0));
+      let g2, ctrl, liveVfx, resumed = false;
+      const resume = () => {
+        if (resumed) return; resumed = true;
+        shell.vfx = liveVfx;
+        if (shell._run && !shell._looping) { shell.game.lastT = performance.now(); shell._looping = true; shell.loop(); }
+      };
+      try {
+        const total = tok.steps | 0;
+        const startStep = Math.max(0, total - HL_SECONDS * 60);
+        g2 = new root.Game({ headless: true });   // no view callbacks; Store/Telemetry are bound to the live game only
+        ctrl = new root.ReplayController(tok);
+        g2.controller = ctrl; g2.state = 'title';
+        const cap = total + tok.buys.length + 64;
+        let i = 0;
+        // 1) seek: headless fixed-dt steps, yielding so the button text updates
+        while (i < cap && !ctrl.finished && ctrl.playStep < startStep) {
+          for (let k = 0; k < 900 && i < cap && !ctrl.finished && ctrl.playStep < startStep; k++, i++) g2.step(1 / 60);
+          say('Seeking… ' + Math.round(100 * ctrl.playStep / Math.max(1, startStep)) + '%');
+          await yieldFrame();
+        }
+        // 2) pause the live loop, swap in a VFX bound to the replay game
+        if (shell._raf) cancelAnimationFrame(shell._raf);
+        shell._raf = null; shell._looping = false;
+        liveVfx = shell.vfx;
+        shell.vfx = root.VFX ? root.VFX.create().attach(g2) : null;
+        // 3) record the tail at real time
+        const mime = pickMime();
+        const ext = mime && mime.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
+        const stream = shell.canvas.captureStream(60);
+        const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: VIDEO_BPS });
+        const chunks = [];
+        rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
+        const done = new Promise((res) => { rec.onstop = res; });
+        rec.start(250);
+        const tailStart = ctrl.playStep;
+        await new Promise((res) => {
+          const DT = 1 / 60; let last = performance.now(), acc = 0, hold = 0;
+          const frame = (now) => {
+            let d = (now - last) / 1000; last = now; if (d > 0.1) d = 0.1;
+            acc += d; let n = 0;
+            while (acc >= DT && n < 4 && !ctrl.finished && i < cap) { g2.step(DT); acc -= DT; n++; i++; }
+            if (shell.vfx) shell.vfx.tick(d);
+            shell.render(g2);
+            say('Rendering… ' + Math.min(HL_SECONDS, ((ctrl.playStep - tailStart) / 60)).toFixed(0) + '/' + HL_SECONDS + ' s');
+            if (ctrl.finished || i >= cap) { hold += d; if (hold > 0.6) return res(); }  // linger on the final frame
+            requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        });
+        rec.stop(); await done;
+        resume();
+        this._dropClip();
+        this.clipBlob = new Blob(chunks, { type: mime.split(';')[0] });
+        this.clipUrl = URL.createObjectURL(this.clipBlob);
+        this.clipExt = ext;
+        return this.clipBlob;
+      } catch (e) {
+        console.warn('[share] highlight failed', e);
+        return null;
+      } finally {
+        resume();
+        this.clipBusy = false;
+      }
+    }
+
+    _dropClip() {
+      if (this.clipUrl) { try { URL.revokeObjectURL(this.clipUrl); } catch (e) {} }
+      this.clipBlob = null; this.clipUrl = null;
     }
 
     // ---- recording -----------------------------------------------------------------
@@ -107,7 +215,7 @@
       const mime = pickMime();
       this.videoExt = mime && mime.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
       try {
-        this.rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 6e6, audioBitsPerSecond: 128e3 });
+        this.rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: VIDEO_BPS, audioBitsPerSecond: AUDIO_BPS });
       } catch (e) { console.warn('[share] MediaRecorder failed', e); this.rec = null; return; }
       this._chunks = [];
       this.rec.ondataavailable = (e) => { if (e.data && e.data.size) this._chunks.push(e.data); };
@@ -149,27 +257,37 @@
     }
 
     // ---- share card ---------------------------------------------------------------------
-    buildCard(game, run) {
+    // Portrait (9:16) variant for Stories / Reels / TikTok / WhatsApp status:
+    // same content, stacked, with the frozen frame filling the top two thirds.
+    buildStoryCard(game, run) { return this._card(game, run, STORY_W, STORY_H, true); }
+    buildCard(game, run) { return this._card(game, run, CARD_W, CARD_H, false); }
+
+    _card(game, run, W, H, portrait) {
       const c = document.createElement('canvas');
-      c.width = CARD_W; c.height = CARD_H;
+      c.width = W; c.height = H;
       const ctx = c.getContext('2d');
 
       // background: frozen final frame, cover-fit, then a dark ember wash
-      ctx.fillStyle = '#0a0a0f'; ctx.fillRect(0, 0, CARD_W, CARD_H);
+      ctx.fillStyle = '#0a0a0f'; ctx.fillRect(0, 0, W, H);
       const snap = this.snapshot;
       if (snap) {
-        const s = Math.max(CARD_W / snap.width, CARD_H / snap.height);
+        const s = Math.max(W / snap.width, H / snap.height);
         const w = snap.width * s, h = snap.height * s;
-        ctx.drawImage(snap, (CARD_W - w) / 2, (CARD_H - h) / 2, w, h);
+        ctx.drawImage(snap, (W - w) / 2, portrait ? 0 : (H - h) / 2, w, h);
       }
-      let g = ctx.createLinearGradient(0, 0, CARD_W, 0);
-      g.addColorStop(0, 'rgba(10,10,15,0.92)'); g.addColorStop(0.55, 'rgba(10,10,15,0.72)'); g.addColorStop(1, 'rgba(10,10,15,0.35)');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, CARD_W, CARD_H);
-      g = ctx.createLinearGradient(0, 0, 0, CARD_H);
-      g.addColorStop(0, 'rgba(10,10,15,0.35)'); g.addColorStop(1, 'rgba(10,10,15,0.85)');
-      ctx.fillStyle = g; ctx.fillRect(0, 0, CARD_W, CARD_H);
+      let g;
+      if (!portrait) {
+        g = ctx.createLinearGradient(0, 0, W, 0);
+        g.addColorStop(0, 'rgba(10,10,15,0.92)'); g.addColorStop(0.55, 'rgba(10,10,15,0.72)'); g.addColorStop(1, 'rgba(10,10,15,0.35)');
+        ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+      }
+      g = ctx.createLinearGradient(0, 0, 0, H);
+      if (portrait) { g.addColorStop(0, 'rgba(10,10,15,0.15)'); g.addColorStop(0.45, 'rgba(10,10,15,0.55)'); g.addColorStop(1, 'rgba(10,10,15,0.96)'); }
+      else { g.addColorStop(0, 'rgba(10,10,15,0.35)'); g.addColorStop(1, 'rgba(10,10,15,0.85)'); }
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
       ctx.strokeStyle = 'rgba(196,131,58,0.35)'; ctx.lineWidth = 3;
-      ctx.strokeRect(14, 14, CARD_W - 28, CARD_H - 28);
+      ctx.strokeRect(14, 14, W - 28, H - 28);
+      if (portrait) return this._cardTextPortrait(ctx, game, run, W, H), c;
 
       const ink = '#e0d5c1', dim = '#8a8273', yang = '#ffb454', yin = '#4fd6ff';
       const font = (w, px) => w + ' ' + px + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
@@ -228,6 +346,68 @@
       return c;
     }
 
+    _cardTextPortrait(ctx, game, run, W, H) {
+      const ink = '#e0d5c1', dim = '#8a8273', yang = '#ffb454', yin = '#4fd6ff';
+      const font = (w, px) => w + ' ' + px + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      const kind = this.endKind || 'fallen';
+      const headline = kind === 'victory' ? 'BALANCE RESTORED' : kind === 'consumed' ? 'CONSUMED' : 'FALLEN';
+      const headColor = kind === 'victory' ? '#5fce7a' : '#e07a5f';
+      const L = 84;                          // left margin; content sits in the bottom ~45%
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = dim; ctx.font = font('600', 30); ctx.letterSpacing = '8px';
+      ctx.fillText('TAO SHOOTER', L, 1080);
+      ctx.fillStyle = headColor; ctx.font = font('800', 72); ctx.letterSpacing = '4px';
+      ctx.fillText(headline, L, 1170);
+      ctx.letterSpacing = '0px';
+
+      const mastery = run ? (run.mastery || 0) : 0;
+      const rank = run && run.rank ? String(run.rank) : '';
+      ctx.fillStyle = yang; ctx.font = font('800', 260);
+      ctx.fillText(String(mastery), L - 8, 1420);
+      const mw = ctx.measureText(String(mastery)).width;
+      ctx.fillStyle = dim; ctx.font = font('600', 52);
+      ctx.fillText('/100', L + mw + 8, 1420);
+      ctx.fillStyle = ink; ctx.font = font('700', 54); ctx.letterSpacing = '6px';
+      ctx.fillText(rank.toUpperCase(), L, 1495);
+      const rw = ctx.measureText(rank.toUpperCase()).width;
+      ctx.fillStyle = dim; ctx.font = font('600', 22); ctx.letterSpacing = '5px';
+      ctx.fillText('MASTERY', L + rw + 26, 1495);
+      ctx.letterSpacing = '0px';
+
+      // 2x2 stat grid
+      const clean = Math.round((game.cleanPercent || 0) * 100);
+      const acc = Math.round(((run && run.accuracy) || 0) * 100);
+      const stats = [
+        [clean + '%', 'TERRITORY'], [acc + '%', 'ACCURACY'],
+        [String(game.bestCombo || 0), 'BEST COMBO'], [String((run && run.kills && run.kills.total) || 0), 'KILLS'],
+      ];
+      stats.forEach(([v, l], i) => {
+        const x = L + (i % 2) * 480, y = 1610 + Math.floor(i / 2) * 120;
+        ctx.fillStyle = ink; ctx.font = font('700', 56); ctx.fillText(v, x, y);
+        ctx.fillStyle = dim; ctx.font = font('600', 20); ctx.letterSpacing = '4px';
+        ctx.fillText(l, x, y + 34); ctx.letterSpacing = '0px';
+      });
+
+      const url = this.challengeUrl(game._seed, mastery).replace(/^https?:\/\//, '');
+      ctx.fillStyle = yin; ctx.font = font('700', 34);
+      ctx.fillText('Same world, same seed — beat my Mastery.', L, 1832);
+      ctx.fillStyle = dim; ctx.font = font('500', 28);
+      ctx.fillText(url, L, 1878);
+    }
+
+    // Web Share (files) → native sheet (WhatsApp / Telegram / IG / TikTok on
+    // mobile); otherwise download + copy the challenge text.
+    async _shareBlob(blob, name, text, url, say, savedMsg) {
+      const file = blob && root.File ? new File([blob], name, { type: blob.type }) : null;
+      if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title: 'Tao Shooter', text, url }); return; }
+        catch (e) { if (e && e.name === 'AbortError') return; }
+      }
+      this._download(URL.createObjectURL(blob), name);
+      const ok = await this._copy(text + ' ' + url);
+      say(ok ? savedMsg + ' · challenge link copied' : savedMsg);
+    }
+
     // ---- end-screen UI ------------------------------------------------------------------
     renderEnd(container, game, run) {
       if (!container) return;
@@ -254,13 +434,12 @@
 
       btn('Share card', 'primary', async () => {
         const blob = await new Promise((res) => card.toBlob(res, 'image/png'));
-        const file = blob && root.File ? new File([blob], 'tao-shooter-' + game._seed + '.png', { type: 'image/png' }) : null;
-        if (file && navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
-          try { await navigator.share({ files: [file], title: 'Tao Shooter', text, url }); return; }
-          catch (e) { if (e && e.name === 'AbortError') return; }
-        }
-        this._download(URL.createObjectURL(blob), 'tao-shooter-' + game._seed + '.png');
-        this._copy(text + ' ' + url).then((ok) => say(ok ? 'Card saved · challenge link copied' : 'Card saved'));
+        await this._shareBlob(blob, 'tao-shooter-' + game._seed + '.png', text, url, say, 'Card saved');
+      });
+      btn('Story card 9:16', '', async () => {
+        const story = this.buildStoryCard(game, run);
+        const blob = await new Promise((res) => story.toBlob(res, 'image/png'));
+        await this._shareBlob(blob, 'tao-shooter-' + game._seed + '-story.png', text, url, say, 'Story card saved');
       });
       btn('Copy challenge link', '', () => {
         this._copy(url).then((ok) => say(ok ? 'Link copied — send it to a rival' : url));
@@ -268,6 +447,26 @@
       const vid = btn('Download video', '', () => {
         if (this.videoUrl) this._download(this.videoUrl, 'tao-shooter-' + game._seed + '.' + this.videoExt);
       });
+      // Highlight: last 20 s re-rendered from the replay token (see makeClip).
+      const clipName = () => 'tao-shooter-' + game._seed + '-highlight.' + (this.clipExt || 'webm');
+      const clipBtn = btn('Highlight clip (' + HL_SECONDS + ' s)', '', async () => {
+        if (this.clipBlob) {
+          await this._shareBlob(this.clipBlob, clipName(), text, url, say, 'Clip saved');
+          return;
+        }
+        clipBtn.disabled = true;
+        const blob = await this.makeClip((t) => { clipBtn.textContent = t; });
+        clipBtn.disabled = false;
+        if (blob) {
+          clipBtn.textContent = 'Share highlight (' + (blob.size / 1048576).toFixed(1) + ' MB)';
+          clipBtn.classList.add('primary');
+          say('Highlight ready — ' + HL_SECONDS + ' s, silent, 9:16-crop it in the app');
+        } else {
+          clipBtn.textContent = 'Highlight unavailable';
+          clipBtn.disabled = true;
+        }
+      });
+      if (!this.canClip) clipBtn.style.display = 'none';
       const syncVid = () => {
         if (this.videoUrl) { vid.style.display = ''; vid.textContent = 'Download video (' + (this.videoBlob.size / 1048576).toFixed(1) + ' MB)'; }
         else if (this.recording || this.rec) { vid.style.display = ''; vid.textContent = 'Finishing video…'; vid.disabled = true; }

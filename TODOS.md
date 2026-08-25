@@ -54,6 +54,24 @@
   - Guardian has no phase change; a sub-50% enrage (faster charge cadence) is
     the obvious next beat.
 
+### Share layer follow-ups (2026-08-25, after highlight clip + story card)
+- **Highlight clip** (`share.js` `makeClip`) re-renders the last 20 s from the
+  replay token: seek headless, then draw through the Shell at real time under
+  a MediaRecorder at 3 Mbps. Zero cost during play (the full-run recorder is
+  still opt-in, now 3 Mbps ≈ 23 MB/min). Verified headless: 6033-step token →
+  2.3 MB WebM, loop resumes, live render intact. Clip is SILENT (SFX is bound
+  to the live game) — attach a second SFX to the replay game if that matters.
+- WebM from MediaRecorder reports `duration = Infinity` (no cues header);
+  players cope, but a scrub bar needs a fix-up (ts-ebml style) or the mp4 path.
+- `og:url` / `og:image` in index.html are hard-coded to
+  `https://snymrova.github.io/tao-shooter/` — change if the repo name differs.
+  `assets/og.png` is a real seed-7 victory card baked with that URL.
+- `?replay=<token>` share links: the token is already recorded every run
+  (`share.token`), tens of KB — needs a compact encoding (see aim quantization).
+- Telemetry now samples `performance.memory` once a second into
+  `run.heap {peakMB,lastMB}` (Chrome only). Measured 2026-08-25: JS heap
+  3–6 MB in play; atlases 14 MB decoded; canvases ~20 MB; tab ≈ 40–50 MB.
+
 ### Mouse aim quantization
 - **What:** Quantize mouseX/mouseY at the source (Shell + bot) to reduce replay token size
 - **Why:** Tokens store aim full-precision — every frame change adds a float pair. Quantizing

@@ -104,6 +104,10 @@
         // Fed by Shell via renderFrame(ms, quality) each rAF — the audit trail
         // for the step-4 juice pass: did the VFX blow the frame budget?
         render: { frames: 0, sumMs: 0, maxMs: 0, dropped: 0, minQuality: 1 },
+        // JS heap, sampled once a second from performance.memory (Chrome only;
+        // stays null elsewhere). Peak is what matters — a leak shows up as a
+        // peak that climbs run over run, not as a big number.
+        heap: { samples: 0, peakMB: null, lastMB: null },
         minHpFrac: 1,
         // derived skill metrics (filled at run-finish)
         accuracy: 0,
@@ -351,6 +355,15 @@
       if (ms > v.maxMs) v.maxMs = ms;
       if (ms > 20) v.dropped++;          // > 20ms ≈ missed a 60Hz deadline
       if (quality < v.minQuality) v.minQuality = quality;
+      if ((v.frames % 60) === 1) this._sampleHeap(r);
+    }
+
+    _sampleHeap(r) {
+      const pm = (typeof performance !== 'undefined') && performance.memory;
+      if (!pm || !r.heap) return;
+      const mb = +(pm.usedJSHeapSize / 1048576).toFixed(1);
+      r.heap.samples++; r.heap.lastMB = mb;
+      if (r.heap.peakMB == null || mb > r.heap.peakMB) r.heap.peakMB = mb;
     }
 
     _logEvent(type, d) {
