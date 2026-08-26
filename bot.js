@@ -102,14 +102,17 @@
     pathLookahead: 2,       // path nodes ahead of our closest node to steer at
   };
 
-  function len(x, y) { return Math.hypot(x, y); }
+  function len(x, y) { return Math.sqrt(x * x + y * y); }   // Math.hypot is ~5x slower in V8
   function clamp11(v) { return v < -1 ? -1 : v > 1 ? 1 : v; }
 
   class Bot {
     constructor(cfg) {
       this.cfg = Object.assign({}, DEFAULTS, cfg || {});
-      this._prevPos = new Map();   // enemy instance -> {x,y} (for velocity est.)
-      this._vel = new Map();       // enemy instance -> {vx,vy}
+      // enemy instance -> { x, y, vx, vy, seen } — ONE reusable record per enemy
+      // (velocity estimate). Records are mutated in place, never re-allocated,
+      // and stale ones are swept by tick stamp instead of a per-tick Set.
+      this._vel = new Map();
+      this._velTick = 0;
       this._actedState = null;     // de-dupe menu-state actions
       this._shopTimer = 0;         // s since the last skill-tree visit
       this._knownAnchors = new Set(); // anchors discovered by sight this run
@@ -239,21 +242,26 @@
 
     // -------- per-enemy velocity estimate (object identity persists) --------
     _estimateVelocities(game, dt) {
-      const cur = new Set();
+      const tick = ++this._velTick;
+      const vel = this._vel;
+      let n = 0;
       for (const e of game.enemies) {
-        cur.add(e);
-        const prev = this._prevPos.get(e);
-        if (prev && dt > 0) {
-          this._vel.set(e, { vx: (e.x - prev.x) / dt, vy: (e.y - prev.y) / dt });
-          prev.x = e.x; prev.y = e.y;
+        n++;
+        const r = vel.get(e);
+        if (r && dt > 0) {
+          r.vx = (e.x - r.x) / dt; r.vy = (e.y - r.y) / dt;
+          r.x = e.x; r.y = e.y;
+        } else if (r) {
+          r.x = e.x; r.y = e.y; r.vx = 0; r.vy = 0;
         } else {
-          this._prevPos.set(e, { x: e.x, y: e.y });
-          this._vel.set(e, { vx: 0, vy: 0 });
+          vel.set(e, { x: e.x, y: e.y, vx: 0, vy: 0, seen: tick });
+          continue;
         }
+        r.seen = tick;
       }
-      // drop dead enemies
-      if (this._prevPos.size > cur.size) {
-        for (const e of this._prevPos.keys()) if (!cur.has(e)) { this._prevPos.delete(e); this._vel.delete(e); }
+      // drop dead enemies (records not touched this tick)
+      if (vel.size > n) {
+        for (const [e, r] of vel) if (r.seen !== tick) vel.delete(e);
       }
     }
 

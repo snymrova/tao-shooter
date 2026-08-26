@@ -470,6 +470,11 @@
           acc: r.accuracy, peakAPM: r.botStats.peakEAPM, dodges: r.botStats.dodges,
           sat: r.saturation, engage: r.engagement,
           chaos: r.chaos ? r.chaos.surges + 's/' + r.chaos.elites + 'e' : '',
+          // browser-only perf columns: a heap peak that climbs run over run is
+          // the leak signal; dropped% is the render budget audit
+          heapMB: r.heap && r.heap.peakMB != null ? r.heap.peakMB : '',
+          frameMs: r.render && r.render.avgMs != null ? r.render.avgMs + '/' + r.render.maxMs : '',
+          dropped: r.render && r.render.droppedPct != null ? r.render.droppedPct : '',
         })));
       }
       return s;

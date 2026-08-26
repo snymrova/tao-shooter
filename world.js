@@ -130,16 +130,18 @@
 
     // Tick the anchor — spread corruption and run boss behaviour.
     // Returns array of {col, row} for tiles corrupted this tick.
-    tick(dt, world, rng, game) {
+    // Spread positions are appended to `out` (a caller-owned array, reset by
+    // the caller) instead of a fresh array per anchor per step.
+    tick(dt, world, rng, game, out) {
       const resist = (c, r) => (game && game.spreadResistanceAt) ? game.spreadResistanceAt(c, r) : 1;
-      if (this.dead) return [];
+      if (this.dead) return out;
       this._timer += dt;
       this._shieldTimer += dt;
       if (this._shieldTimer >= ANCHOR_SHIELD_RECALC) {
         this._shieldTimer = 0;
         this._computeShield(world);
       }
-      const results = [];
+      const results = out;
       // siege enrage: a damaged anchor spreads twice as fast, actively
       // re-corrupting its shield field — a siege is purify-vs-spread attrition,
       // not a one-time toll
@@ -198,10 +200,16 @@
       this.rows = Math.max(1, Math.floor(rows));
       this.tileSize = tileSize;
       this.tiles = new Uint8Array(this.cols * this.rows);   // all GRASS (0) initially
+      // Per-type tile counts, kept in lockstep by setTile()/generate(). The
+      // spawner asks for the corruption count EVERY step; scanning ~all tiles
+      // 60x/s was ~7% of sim time. Same numbers, O(1).
+      this._counts = new Uint32Array(TILE._NAMES.length);
+      this._counts[TILE.GRASS] = this.cols * this.rows;
       this.anchors = [];                          // CorruptionAnchor[]
       this._chainTimer = 0;
       this._corruptionTimer = 0;                  // accumulator for background spread
       this._reactions = [];                        // pending reaction effects
+      this._spreadBuf = [];                        // scratch for anchor.tick() output
       // Round-robin scan cursors. The spread/reaction scans are capped per tick
       // (MAX_SPREADS / MAX_REACTIONS); restarting from tile 0 every time meant
       // the top-left of the map consumed the whole budget and the bottom half
@@ -220,7 +228,10 @@
 
     setTile(col, row, type) {
       if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return false;
-      this.tiles[this._idx(col, row)] = type;
+      const i = this._idx(col, row);
+      const prev = this.tiles[i];
+      if (prev !== type) { this._counts[prev]--; this._counts[type]++; }
+      this.tiles[i] = type;
       // Render-side dirty-tile hook (Shell's terrain layer cache). Purely
       // additive: null in headless/batch runs, never touches sim state or RNG.
       if (this.onTileChange) this.onTileChange(col, row, type);
@@ -254,6 +265,8 @@
     generate(rng) {
       // Reset to all grass
       this.tiles.fill(TILE.GRASS);
+      this._counts.fill(0);
+      this._counts[TILE.GRASS] = this.tiles.length;
       this.anchors = [];
 
       // (1) Water bodies — 8-12 clusters of 3-6 tiles
@@ -399,16 +412,19 @@
 
       // --- tick corruption anchors (autonomous spread) ---
       if (rng) {
-        for (const anchor of this.anchors) {
-          if (!anchor.dead) {
-            const spread = anchor.tick(dt, this, rng, game);
-            for (const { col, row } of spread) {
-              this._reactions.push({
-                colA: col, rowA: row, colB: col, rowB: row,
-                newA: TILE.CORRUPTION, newB: TILE.CORRUPTION,
-                effect: 'corruptSpread', explosion: false,
-              });
-            }
+        const spread = this._spreadBuf;
+        for (let k = 0; k < this.anchors.length; k++) {
+          const anchor = this.anchors[k];
+          if (anchor.dead) continue;
+          spread.length = 0;
+          anchor.tick(dt, this, rng, game, spread);
+          for (let j = 0; j < spread.length; j++) {
+            const col = spread[j].col, row = spread[j].row;
+            this._reactions.push({
+              colA: col, rowA: row, colB: col, rowB: row,
+              newA: TILE.CORRUPTION, newB: TILE.CORRUPTION,
+              effect: 'corruptSpread', explosion: false,
+            });
           }
         }
       }
@@ -583,25 +599,14 @@
 
     // ---------- tile counting utilities ----------
     countType(type) {
-      let n = 0;
-      for (let i = 0; i < this.tiles.length; i++) {
-        if (this.tiles[i] === type) n++;
-      }
-      return n;
+      return (type >= 0 && type < this._counts.length) ? this._counts[type] : 0;
     }
 
     // ---------- territory breakdown ----------
     territory() {
-      let grass = 0, water = 0, lava = 0, corruption = 0, obsidian = 0;
-      for (let i = 0; i < this.tiles.length; i++) {
-        switch (this.tiles[i]) {
-          case TILE.GRASS: grass++; break;
-          case TILE.WATER: water++; break;
-          case TILE.LAVA: lava++; break;
-          case TILE.CORRUPTION: corruption++; break;
-          case TILE.OBSIDIAN: obsidian++; break;
-        }
-      }
+      const c = this._counts;
+      const grass = c[TILE.GRASS], water = c[TILE.WATER], lava = c[TILE.LAVA],
+            corruption = c[TILE.CORRUPTION], obsidian = c[TILE.OBSIDIAN];
       const total = this.tiles.length;
       return {
         grass: grass / total * 100,

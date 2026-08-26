@@ -748,14 +748,19 @@ class EntityPool {
   // Kill all entities (set count to 0, no destructors needed).
   reset() { this.count = 0; }
 
-  // for…of iteration over alive entities only
+  // for…of iteration over the live range [0, count). One iterator + ONE result
+  // object per loop: the result is mutated and re-returned by next() (legal for
+  // a custom iterator; for…of never retains it). A fresh {value, done} per
+  // element was the biggest GC source in the sim (~14% of headless step time).
+  // Hot loops in Game.update use index form instead and skip this entirely.
   [Symbol.iterator]() {
     let i = 0;
     const self = this;
+    const res = { value: undefined, done: false };
     return {
       next() {
-        if (i < self.count) return { value: self.items[i++], done: false };
-        return { done: true };
+        if (i < self.count) { res.value = self.items[i++]; res.done = false; return res; }
+        res.value = undefined; res.done = true; return res;
       },
     };
   }
@@ -1221,8 +1226,12 @@ class Game {
       }
     }
 
-    // enemies
-    for (const e of this.enemies) {
+    // enemies (index loops: no iterator allocation on the hot path; count is
+    // re-read each iteration so entities added mid-loop are visited, exactly
+    // as the pool iterator does)
+    const enemies = this.enemyPool, shots = this.shotPool, eshots = this.enemyShotPool, floats = this.floatPool;
+    for (let i = 0; i < enemies.count; i++) {
+      const e = enemies.items[i];
       e.update(dt, this);
       if (e.contactCd <= 0 && dist2(e.x,e.y,p.x,p.y) < (e.r+p.r)*(e.r+p.r)) {
         const before = p.hp;
@@ -1236,10 +1245,12 @@ class Game {
     }
 
     // player shots vs enemies
-    for (const s of this.shots) {
+    for (let si = 0; si < shots.count; si++) {
+      const s = shots.items[si];
       s.update(dt, this);
       if (s.dead) continue;
-      for (const e of this.enemies) {
+      for (let ei = 0; ei < enemies.count; ei++) {
+        const e = enemies.items[ei];
         if (e.dead) continue;
         if (s.hitSet && s.hitSet.has(e)) continue;   // a piercing shot hits each enemy once
         if (dist2(s.x,s.y,e.x,e.y) < (e.r+s.r)*(e.r+s.r)) {
@@ -1268,9 +1279,12 @@ class Game {
 
     // ---- player shots vs corruption anchors ----
     if (this.world && this.world.anchors) {
-      for (const s of this.shots) {
+      const anchors = this.world.anchors;
+      for (let si = 0; si < shots.count; si++) {
+        const s = shots.items[si];
         if (s.dead) continue;
-        for (const anchor of this.world.anchors) {
+        for (let ai = 0; ai < anchors.length; ai++) {
+          const anchor = anchors[ai];
           if (anchor.dead) continue;
           const [ax, ay] = this.world.tileToWorld(anchor.col, anchor.row);
           const hitR = 36;  // anchor hit radius in world pixels
@@ -1321,7 +1335,8 @@ class Game {
 
 
     // enemy shots vs player
-    for (const s of this.enemyShots) {
+    for (let si = 0; si < eshots.count; si++) {
+      const s = eshots.items[si];
       s.update(dt);
       if (s.dead) continue;
       if (dist2(s.x,s.y,p.x,p.y) < (p.r+s.r)*(p.r+s.r)) {
@@ -1335,7 +1350,7 @@ class Game {
       }
     }
 
-    for (const f of this.floats) f.update(dt);
+    for (let i = 0; i < floats.count; i++) floats.items[i].update(dt);
 
     // cleanup (pool compaction replaces GC-heavy .filter())
     this._flushSpawns();
