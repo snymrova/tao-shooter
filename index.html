@@ -294,7 +294,7 @@
       <kbd>Mouse</kbd> aim &nbsp;·&nbsp; <kbd>Click</kbd> / hold to fire &nbsp;·&nbsp;
       <kbd>Space</kbd> dash<br>
       <kbd>1</kbd>-<kbd>6</kbd> tools &nbsp;·&nbsp; <kbd>0</kbd> weapon &nbsp;·&nbsp;
-      <kbd>T</kbd> skill tree &nbsp;&#183;&nbsp; <kbd>M</kbd> sound
+      <kbd>T</kbd> skill tree &nbsp;&#183;&nbsp; <kbd>M</kbd> sound &nbsp;&#183;&nbsp; <kbd>B</kbd> music
     </div>
     <div class="challenge" id="challengeNote" style="display:none"></div>
     <button class="btn" id="startBtn">Begin</button>
@@ -349,6 +349,7 @@
 <!-- Render-only procedural audio (Web Audio, 108 Hz / pentatonic / golden ratio).
      Reads the event bus, jitters with fxrand - never touches sim state or RNG. -->
 <script src="sfx.js"></script>
+<script src="bgm.js"></script>
 <!-- Baked low-poly sprite atlases (Phase B look test, ?sprites=1 only).
      Pure drawImage presentation; procedural shapes remain the fallback. -->
 <script src="sprites.js"></script>
@@ -376,6 +377,7 @@
  *                   while acc >= DT and steps < MAX_STEPS:
  *                       core.step(DT)      ← fixed, deterministic
  *                       acc -= DT
+ *                   acc = min(acc, DT)     ← leftover is dropped, never carried
  *                   render(core) + updateHud(core)   ← fxRand only, never sim RNG
  * ========================================================================== */
 const DT = 1 / 60;          // fixed simulation timestep (s)
@@ -436,8 +438,22 @@ class Shell {
     this.acc = 0;
     this._run = true;
     if (!this._looping) { this._looping = true; this.loop(); }
+    if (!this._visHook) {
+      this._visHook = true;
+      // Returning from a hidden tab: rAF was paused, so the next frame would
+      // see a huge gap. Re-base the clock and drop the accumulator — zero
+      // catch-up steps, the run simply resumes.
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) { this.game.lastT = performance.now(); this.acc = 0; }
+      });
+    }
   }
   stop() { this._run = false; }
+  _refreshAim() {
+    if (this._mouseSX === undefined) return;   // no mouse yet: keep the sim default
+    this.game.input.mouseX = this._mouseSX + this.camX;
+    this.game.input.mouseY = this._mouseSY + this.camY;
+  }
   loop() {
     if (!this._run) { this._looping = false; return; }
     const now = performance.now();
@@ -453,12 +469,20 @@ class Shell {
     } else {
       this.acc += frame;
       let steps = 0;
-      while (this.acc >= DT && steps < MAX_STEPS) { this.game.step(DT); this.acc -= DT; steps++; }
+      while (this.acc >= DT && steps < MAX_STEPS) {
+        this._refreshAim();          // aim follows the camera, not the last mousemove
+        this.game.step(DT); this.acc -= DT; steps++;
+      }
+      // Whatever the step cap couldn't drain is dropped, not carried: carrying
+      // it turns one long frame into several catch-up frames (the stutter
+      // tail), and the sim is never asked to "make up" real time anyway.
+      if (this.acc > DT) this.acc = DT;
     }
 
     // vfx advances on RENDER time (rAF delta), and the same delta feeds the
     // frame-time governor + telemetry render stats — the guard for step 4.
     if (this.vfx) this.vfx.tick(frame);
+    if (this.bgm) this.bgm.tick(frame);
     if (window.Telemetry && window.Telemetry.renderFrame)
       window.Telemetry.renderFrame(frame * 1000, this.vfx ? this.vfx.quality : 1);
 
@@ -1070,10 +1094,14 @@ class Shell {
 
     // convert screen coords → world coords (camera offset).
     // The canvas is 1:1 with CSS pixels now, so this is a plain translation.
+    // The screen position is cached so _refreshAim() can re-derive the world
+    // point before every sim step: with the mouse still and the player
+    // strafing, the camera moves and the aim must stay under the cursor.
     const toWorld = (e) => {
       const rect = this.canvas.getBoundingClientRect();
-      game.input.mouseX = (e.clientX - rect.left) + this.camX;
-      game.input.mouseY = (e.clientY - rect.top)  + this.camY;
+      this._mouseSX = e.clientX - rect.left;
+      this._mouseSY = e.clientY - rect.top;
+      this._refreshAim();
     };
     this.canvas.addEventListener('mousemove', toWorld);
     this.canvas.addEventListener('mousedown', e => {
@@ -1126,6 +1154,8 @@ document.addEventListener('DOMContentLoaded', () => {
   game.view = shell;          // route the core's UI callbacks into the DOM
   shell.vfx = window.VFX ? window.VFX.create().attach(game) : null;
   shell.sfx = window.SFX ? window.SFX.create().attach(game) : null;
+  // Adaptive music: shares the Sfx context/master, driven by sim state each frame.
+  shell.bgm = (window.BGM && shell.sfx) ? window.BGM.create().attach(game, shell.sfx) : null;
   // Baked low-poly sprites are the default look (?sprites=0 for the procedural
   // shapes, ?hero=knight to swap the player model). If the atlases fail to
   // load, drawEntity falls back to shapes automatically.

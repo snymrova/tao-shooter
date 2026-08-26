@@ -1,0 +1,35 @@
+<!doctype html><title>frame bench</title>
+<!-- Frame-time gate for the vfx governor (experience-plan Phase 1).
+     Loads the game in an iframe as a 1x bot run, wraps Shell.render, and after
+     ?secs seconds logs {p50,p95,p99,max,trips,minQ} as JSON to the console.
+     Run headless:  chromium --headless=new --use-angle=swiftshader
+       --autoplay-policy=no-user-gesture-required --enable-logging=stderr
+       http://localhost:PORT/test/bench-frames.html?secs=180&seed=3 -->
+<iframe id=f style="width:1280px;height:720px;border:0"></iframe>
+<script>
+const q = new URLSearchParams(location.search);
+const secs = +(q.get('secs') || 60), seed = q.get('seed') || 3, pin = q.get('pin') === '1';  // pin=1: hold quality at 1.0 (glow on) to measure the full-quality path
+const f = document.getElementById('f');
+f.src = '../index.html?bot=1&runs=1&seed=' + seed + '&sprites=1&export=0';
+f.onload = () => {
+  const w = f.contentWindow;
+  const wait = () => new Promise(r => setTimeout(r, 200));
+  (async () => {
+    while (!(w.shell && w.shell.vfx && w.game && w.game.state === 'playing')) await wait();
+    const sh = w.shell, v = sh.vfx, rt = [], rd = [], tripAt = [];
+    let trips = 0, minQ = 1, lq = v.quality, last = w.performance.now(), t0 = last;
+    const orig = sh.render.bind(sh);
+    sh.render = function (g) { if (pin) v.quality = 1; const n = w.performance.now(); rt.push(n - last); last = n; orig(g);
+      rd.push(w.performance.now() - n);
+      if (v.quality < lq) { trips++; tripAt.push(+((n - t0) / 1000).toFixed(1)); }
+      lq = v.quality; if (v.quality < minQ) minQ = v.quality; };
+    await new Promise(r => setTimeout(r, secs * 1000));
+    rt.shift();
+    const a = rt.slice().sort((x, y) => x - y), p = k => +a[Math.floor(a.length * k)].toFixed(2);
+    const b = rd.slice().sort((x, y) => x - y), q = k => +b[Math.floor(b.length * k)].toFixed(2);
+    console.log('BENCH ' + JSON.stringify({ frames: a.length, frameMs: { p50: p(.5), p95: p(.95), p99: p(.99), max: +a[a.length - 1].toFixed(2) },
+      renderMs: { p50: q(.5), p95: q(.95), p99: q(.99), max: +b[b.length - 1].toFixed(2) },
+      trips, tripAt, minQ, finalQ: v.quality, pin, state: w.game.state, glowBaked: !!(v._glow && v._glow.length) }));
+  })();
+};
+</script>

@@ -11,7 +11,7 @@
  *
  * FRAME-TIME GOVERNOR — the guard the roadmap requires. The Shell feeds every
  * rAF delta into tick(); an EMA of frame ms drives a quality level:
- *     1.0 full   → all spawns, glow (shadowBlur) on
+ *     1.0 full   → all spawns, glow (baked sprite) on
  *     0.6 reduced→ ~60% spawn counts, glow off
  *     0.3 minimal→ ~30% spawn counts, glow off, no vignette pulse
  * Quality drops fast (2 frames over budget) and recovers slowly (2s under),
@@ -34,6 +34,30 @@
   const MAX_COLORS = 16;       // palette slots (spawn colors are a fixed handful)
   const ALPHA_BUCKETS = 6;     // sparks batch per (color, alpha bucket) path
 
+  const GLOW_PX = 32;          // baked glow sprite diameter (scaled per spark)
+  const GLOW_SCALE = 2.6;      // glow radius = spark radius * this (~ shadowBlur 8 reach)
+
+  // Bake one soft radial glow per palette color, once. Returns null when no
+  // DOM (headless replay/tests) — the draw simply skips the glow layer.
+  function bakeGlow(color) {
+    if (typeof document === 'undefined' || !document.createElement) return null;
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = GLOW_PX;
+    const c = cv.getContext('2d');
+    if (!c) return null;
+    const h = GLOW_PX / 2;
+    const g = c.createRadialGradient(h, h, 0, h, h, h);
+    g.addColorStop(0, color);
+    g.addColorStop(0.35, color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    // multiply the ramp's alpha: colours arrive as opaque hex, so fade via
+    // globalAlpha bands rather than parsing the string
+    c.globalAlpha = 0.55;
+    c.fillStyle = g;
+    c.fillRect(0, 0, GLOW_PX, GLOW_PX);
+    return cv;
+  }
+
   const fxr = (a, b) => (root.fxrand ? root.fxrand(a, b) : a + Math.random() * (b - a));
   const TAU = Math.PI * 2;
 
@@ -52,6 +76,7 @@
       this.col  = new Uint8Array(MAX_PARTICLES);   // palette index
       this._palette = [];                          // idx -> css color
       this._paletteIdx = new Map();                // css color -> idx
+      this._glow = [];                             // idx -> baked glow sprite (canvas) or null
       // scratch for the batched spark draw (counting sort by color+alpha bucket)
       this._binCount = new Uint16Array(MAX_COLORS * ALPHA_BUCKETS + 1);
       this._order = new Uint16Array(MAX_PARTICLES);
@@ -166,6 +191,7 @@
         i = this._palette.length;
         if (i >= MAX_COLORS) return 0;          // palette full: fall back to slot 0
         this._palette.push(color); this._paletteIdx.set(color, i);
+        this._glow.push(bakeGlow(color));
       }
       return i;
     }
@@ -323,7 +349,17 @@
           const c = (k / ALPHA_BUCKETS) | 0, b = k % ALPHA_BUCKETS;
           ctx.globalAlpha = (b + 0.5) / ALPHA_BUCKETS;
           ctx.fillStyle = pal[c];
-          if (glow) { ctx.shadowBlur = 8; ctx.shadowColor = pal[c]; }
+          // Glow: a baked radial sprite under each spark. shadowBlur on a
+          // batched path blurred the whole bin's bbox (up to ~29 ms when a bin
+          // spanned the viewport) — this is a handful of tiny drawImage calls.
+          const gs = glow ? this._glow[c] : null;
+          if (gs) {
+            for (let j = start; j < end; j++) {
+              const i = order[j];
+              const d = GLOW_SCALE * size[i] * Math.max(0, life[i] / maxLife[i]);
+              ctx.drawImage(gs, px[i] - d, py[i] - d, d * 2, d * 2);
+            }
+          }
           ctx.beginPath();
           for (let j = start; j < end; j++) {
             const i = order[j];
@@ -332,7 +368,6 @@
             ctx.arc(px[i], py[i], r, 0, TAU);
           }
           ctx.fill();
-          if (glow) ctx.shadowBlur = 0;
         }
         start = end;
       }

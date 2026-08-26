@@ -293,7 +293,7 @@
       const portrait = aspect !== '16:9';
       this.clipBusy = true;
       const yieldFrame = () => new Promise((r) => setTimeout(r, 0));
-      let g2, ctrl, liveVfx, clipSfx = null, resumed = false;
+      let g2, ctrl, liveVfx, clipSfx = null, clipBgm = null, resumed = false;
       const resume = () => {
         if (resumed) return; resumed = true;
         shell.vfx = liveVfx;
@@ -329,6 +329,10 @@
         // delivers frames and stalls the MP4 muxer (clip comes out ~1 s long).
         if (SfxCls && SfxCls.forRecording && liveSfx && liveSfx.ctx && liveSfx.ctx.state === 'running' && !liveSfx.muted) {
           try { clipSfx = SfxCls.forRecording(liveSfx, g2); } catch (e) { clipSfx = null; }
+          // music for the clip: a second Bgm reading the replay game, into the clip mixer
+          if (clipSfx && root.BGM && shell.bgm && shell.bgm.enabled) {
+            try { clipBgm = root.BGM.create().attach(g2, clipSfx, { headless: true }); clipBgm._anchorsTotal = shell.bgm._anchorsTotal; } catch (e) { clipBgm = null; }
+          }
         }
         // 3) record the tail at real time
         const mime = pickMime();
@@ -356,6 +360,7 @@
             const over = () => ctrl.finished || i >= cap || ctrl.playStep >= endStep;
             while (acc >= DT && n < 12 && !over()) { g2.step(DT); acc -= DT; n++; i++; }
             if (shell.vfx) shell.vfx.tick(d);
+            if (clipBgm) clipBgm.tick(d);
             shell.render(g2);
             if (off) this._blitPortrait(off, shell, g2, this.lastRun);
             const span = (endStep - tailStart) / 60;
