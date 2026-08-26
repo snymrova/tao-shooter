@@ -115,15 +115,22 @@ Gate: golden token unchanged (E edits add fields only); new events appear in a h
 
 ### Phase 4 — Needs the game leaves empty (P, then one S batch)
 
+*Presentation half (18–21) **SHIPPED 2026-08-26**. Verified in a windowed Chrome on `DISPLAY=:1` over HTTP, driven by CDP with real `Input.dispatchMouseEvent` clicks. Today's World starts on `Store.dailySeed(Store.dayKey())` = 3473338209 for 2026-08-26 and Restart stays on it, while plain Begin drops back to a random seed and leaves the per-day ledger untouched; the ledger rolled to `{key:'2026-08-26', bestMastery:42, runs:1}`. Summary grid reads Purified / Anchors / Time / Accuracy; kills and peak AMP survive on the share card. The catalogue renders 12 pills, 1 earned / 11 greyed, and updates to "Deeds 1 / 12" after the run. "Held" armed at clock 0.75 s pinned at 5% HP and rang at 5.77 s — one banner, one warm tone, once per run. The affordability pip lit on each 0 → 200 ☯ crossing and expired after 5 s. `npm test` 15/15 + 4 + 6, golden token unchanged (nothing here touches the sim). 0 console errors.*
+
+*Changed from the plan as written: the daily world is named by its **date**, not by `#<seed>`. The seed is a ten-digit FNV-1a hash that means nothing said out loud, and the challenge URL already carries it verbatim — so the title reads "The same map for everyone today — 2026-08-26" and the share text reads "today's world (2026-08-26)". The date is also the ledger key, so what a player sees is exactly what rolls over.*
+
 18. **Today's world.** Daily seed = `hash(YYYY-MM-DD)` via `game.useSeed`, "Today's world" button on the title, per-day best stored, share text "Today's world — #N". Everyone on one map today — relatedness without a server.
 19. **Deed, not body count.** Summary grid → Tiles Purified / Anchors / Time / Accuracy; kills stay on the share card only.
 20. **Achievement catalogue** on the title (earned / greyed) from `Store.ACHIEVEMENTS`. Tree affordability pip (`☯ T`) once per threshold.
 21. **Held.** On a hit leaving HP ≤ 10% that the player survives 5 s: banner "held", one warm tone. Feeds the existing Last Stand.
-22. **Sim batch (S, one SIM_VERSION bump, one paired 20-seed run):**
+22. **Sim batch (S, one SIM_VERSION bump, one paired 20-seed run)** — the only
+    part of Phase 4 still open:
     - Spawn floor → 0 when `anchorCount === 0` (`sim.js:1164`): the coda is tending, not fighting.
     - Enemies spawn at a living corruption tile ≥ 400 px from the player, else edge (`sim.js:694-701`): the blight visibly births its symptoms.
     - Keeper sub-50% enrage (already in TODOS) + drum lane doubles.
     - Build identity: two capstone nodes requiring 3 in one category; dividend retuned to reward depth + one off-category.
+    - **Corruption + lava explosion guard** (`world.js` `_react`, see TODOS.md):
+      dead code since forever, and fixing it changes tile outcomes AND damage.
     Bot follow-up in the same batch: warden strafe-flank.
 
 Gate: skill 1 / 0.6 / 0.3 win rates within ±2 of the v11 baseline (20/16/9 of 20), median arc 95–200 s, balance-log entry.

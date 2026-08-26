@@ -641,7 +641,13 @@
       const card = this.buildCard(game, run);
       const mastery = run ? (run.mastery || 0) : 0;
       const url = this.challengeUrl(game._seed, mastery);
-      const text = 'Tao Shooter — Mastery ' + mastery + '/100 (' + ((run && run.rank) || '—') + '). Same seed, beat me:';
+      // Today's world (item 18) is a different invitation from a challenge link:
+      // the recipient already has this map, so name the day, not the seed.
+      const day = (run && run.daily && run.dailyKey) ? run.dailyKey : null;
+      const text = (day ? 'Tao Shooter — today’s world (' + day + ') — Mastery '
+                        : 'Tao Shooter — Mastery ') +
+                   mastery + '/100 (' + ((run && run.rank) || '—') + '). ' +
+                   (day ? 'Same map for everyone today:' : 'Same seed, beat me:');
 
       const img = document.createElement('img');
       img.className = 'share-card'; img.alt = 'Share card';

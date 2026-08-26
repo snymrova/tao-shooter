@@ -28,7 +28,9 @@
     bestCleanPct: 0, bestDurationSec: 0, runs: 0, wins: 0, lastMastery: 0,
     achievements: {},   // id -> earnedAt (ms)
     hints: {},          // id -> shownAt (ms) — first-time teaching lines
+    daily: { key: '', bestMastery: 0, runs: 0, wins: 0 },   // today's world only
   };
+  const DAILY0 = { key: '', bestMastery: 0, runs: 0, wins: 0 };
 
   // Achievement catalogue — each tests a finished telemetry run object.
   const ACHIEVEMENTS = [
@@ -66,13 +68,36 @@
       const s = Object.assign({}, DEFAULTS, raw || {});
       s.achievements = Object.assign({}, raw && raw.achievements);
       s.hints = Object.assign({}, raw && raw.hints);
+      s.daily = Object.assign({}, DAILY0, raw && raw.daily);
       return s;
-    } catch (e) { return Object.assign({}, DEFAULTS, { achievements: {}, hints: {} }); }
+    } catch (e) {
+      return Object.assign({}, DEFAULTS,
+        { achievements: {}, hints: {}, daily: Object.assign({}, DAILY0) });
+    }
   }
 
   function save(s) {
     try { root.localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* ignore */ }
     return s;
+  }
+
+  // ---- today's world (experience plan item 18) --------------------------------
+  // One map for everyone, every day, with no server: the seed is a hash of the
+  // local calendar date. Local, not UTC, deliberately — "today" should mean the
+  // player's today; two people in different zones simply roll over at different
+  // moments, which is the same bargain every daily puzzle makes.
+  function dayKey(d) {
+    const t = d || new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate());
+  }
+  // FNV-1a over the key. Any stable string->uint32 would do; this one is four
+  // lines and has no collisions worth worrying about across a few thousand days.
+  function dailySeed(key) {
+    const k = key || dayKey();
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < k.length; i++) { h ^= k.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; }
+    return h >>> 0;
   }
 
   function recordRun(run) {
@@ -94,6 +119,17 @@
     s.bestCombo    = Math.max(s.bestCombo, run.bestCombo || 0);
     s.bestDurationSec = Math.max(s.bestDurationSec, run.durationSec || 0);
     s.bestCleanPct = Math.max(s.bestCleanPct, Math.round((run.cleanPct || 0) * 100));
+
+    // Today's world keeps its own tiny ledger, and rolls over on date change
+    // rather than being cleared on load — a save opened tomorrow still shows
+    // yesterday's number until tomorrow's first run replaces it.
+    if (run.daily) {
+      const key = run.dailyKey || dayKey();
+      if (!s.daily || s.daily.key !== key) s.daily = Object.assign({}, DAILY0, { key });
+      s.daily.runs += 1;
+      if (run.outcome === 'victory') s.daily.wins += 1;
+      s.daily.bestMastery = Math.max(s.daily.bestMastery || 0, run.mastery || 0);
+    }
 
     const now = Date.now();
     const newAchievements = [];
@@ -120,7 +156,8 @@
     return true;
   }
 
-  const api = { load, save, recordRun, firstTime, KEY, DEFAULTS, ACHIEVEMENTS };
+  const api = { load, save, recordRun, firstTime, dayKey, dailySeed,
+                KEY, DEFAULTS, ACHIEVEMENTS };
   root.Store = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

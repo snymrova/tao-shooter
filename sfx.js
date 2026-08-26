@@ -369,6 +369,17 @@
       this._tone({ type: 'sine', f0: degHz(8), peak: 0.035, attack: 0.02, decay: 0.30 });
     }
 
+    // "held" (item 21): a hit left the player on a sliver and they lived through
+    // the next five seconds. One warm tone and its just fifth, slow into the
+    // echo — relief, not a fanfare. The fanfare belongs to victory.
+    held() {
+      if (!this._ok('held', 2.0)) return;
+      this._tone({ type: 'sine',     f0: degHz(5),       peak: 0.13, attack: 0.09,
+                   decay: 1.4, dest: this.echoSend });
+      this._tone({ type: 'triangle', f0: degHz(5) * 1.5, peak: 0.05, attack: 0.16,
+                   decay: 1.1, dest: this.echoSend });
+    }
+
     _buy() {
       if (!this._ok('buy', 0.10)) return;
       // Rising just fifth (3/2) — the first pentatonic generator.
