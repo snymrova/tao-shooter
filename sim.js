@@ -58,8 +58,42 @@ const REBIRTH_RADIUS     = 360;     // px: range of the Rebirth spread-resistanc
 // (enemy stats, spawn rules, skill math, RNG usage). Replay tokens carry this; a
 // mismatch means an old token would re-sim WRONG, so the renderer refuses it
 // instead of producing a garbage clip. (CQ3)
-const SIM_VERSION = 12;  // Phase 4 sim batch: lava+corruption guard, anchorless spawn floor,
-                         // corruption-born spawns, Keeper enrage, capstones + focus dividend
+const SIM_VERSION = 13;  // Aim quantization at the sim boundary (platform plan D2):
+                         // input.mouseX/Y snap to a 4 px world grid outside a 48 px
+                         // close-range deadzone, so a replay token stores integers.
+
+// ---------- aim quantization (platform plan D2) ----------
+// A replay token stores mouse aim once per input CHANGE, so a mouse that moves
+// every frame writes a keyframe every frame — 301 KB of JSON for a 131 s run.
+// Snapping aim to a grid makes those keyframes integers that delta-code and
+// gzip: the same run becomes 10.9 KB. That is the difference between a run you
+// can put in a URL or a database row and one you cannot.
+//
+// It happens HERE, in the sim, and not in the Shell or the bot, for the reason
+// every other determinism seam in this file exists: one owner. Two producers
+// rounding independently is two producers that can drift. Quantizing at the top
+// of update(), BEFORE the _onStep recorder seam, means the recorder captures
+// exactly the number the sim consumes — no desync is representable.
+//
+// The deadzone is the whole reason this is safe to do. A flat 4 px grid is
+// invisible at normal aim distance (0.4-1.1 degrees at 200-600 px) but violent
+// when the cursor sits on top of the player in a melee panic (11 degrees at
+// 10 px). Measured over a full bot run, only 0.7% of keyframes are ever within
+// 48 px of the player — so keeping those at full precision costs 0.1 KB and
+// buys back exactly the feel the grid would have damaged.
+const AIM_QUANT = 4;        // world px grid outside the deadzone
+const AIM_DEADZONE = 48;    // px from the player: full precision inside this
+const AIM_DEADZONE2 = AIM_DEADZONE * AIM_DEADZONE;
+
+// Snap aim to the grid unless the cursor is close to the player. Pure function
+// of (aim, player position) — no RNG, no state — so it is replay-safe by
+// construction.
+function quantizeAim(input, px, py) {
+  const dx = input.mouseX - px, dy = input.mouseY - py;
+  if (dx * dx + dy * dy <= AIM_DEADZONE2) return;
+  input.mouseX = Math.round(input.mouseX / AIM_QUANT) * AIM_QUANT;
+  input.mouseY = Math.round(input.mouseY / AIM_QUANT) * AIM_QUANT;
+}
 
 // ---------- RNG ----------
 // mulberry32 — tiny, fast, seedable PRNG. ONE implementation; both the SIM
@@ -604,7 +638,7 @@ class Player {
     this.shatter = 0;      // Severance capstone: kill shock damage
     this.regen = 0;        // Wellspring capstone: HP/s on clean ground
     this.crit = 0;
-    this.diversity = 1;
+    this.focus = 1;          // focus dividend multiplier (see applySkills)
     this.speed = 250;
     this.fireTimer = 0;
     this.dashTimer = 0;
@@ -629,10 +663,10 @@ class Player {
     }
     let deep = 0;
     for (const c of ALL_CATS) if ((byCat[c] || 0) > deep) deep = byCat[c];
-    this.diversity = 1 + DIVIDEND_DEPTH * Math.min(deep, DIVIDEND_CAP)
-                       + (total > deep ? DIVIDEND_SPLASH : 0);
+    this.focus = 1 + DIVIDEND_DEPTH * Math.min(deep, DIVIDEND_CAP)
+                   + (total > deep ? DIVIDEND_SPLASH : 0);
 
-    this.power     = (10 + 6 * skills.edge) * this.diversity;
+    this.power     = (10 + 6 * skills.edge) * this.focus;
     this.projectiles = 1 + skills.twin;
     this.fireDelay = 0.22 * Math.pow(0.82, skills.rapid);
     this.crit      = 0.09 * (skills.crit || 0);
@@ -1137,6 +1171,10 @@ class Game {
     const rt = _root();
     const TC = rt.TILE ? rt.TILE.CORRUPTION : 3;
     const TG = rt.TILE ? rt.TILE.GRASS : 0;
+    // Aim quantization (D2) runs BEFORE the recorder seam, so what is recorded
+    // is what is consumed. Everything downstream — Player.update, tool
+    // targeting, the recorder — sees the same snapped value.
+    quantizeAim(this.input, p.x, p.y);
     // recorder seam (replay.js): fires once per PLAYING step, BEFORE update reads
     // input, so it captures exactly the input this step consumes (A1: per step,
     // not per rAF frame). No-op unless a recorder is attached.
@@ -1701,6 +1739,7 @@ const api = {
   DIVIDEND_DEPTH, DIVIDEND_CAP, DIVIDEND_SPLASH,
   TOOLS, TOOL_BY_ID, WEAPON_DEFS,
   VIEW_W, VIEW_H, WIN_THRESHOLD, TAU, SIM_VERSION,
+  AIM_QUANT, AIM_DEADZONE, quantizeAim,
 };
 const root = (typeof window !== 'undefined') ? window
            : (typeof self !== 'undefined') ? self : (typeof globalThis !== 'undefined' ? globalThis : {});

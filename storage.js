@@ -44,8 +44,12 @@
       test: (r) => (r.botStats && r.botStats.peakEAPM || 0) >= 150 },
     { id: 'untouched',   name: 'Untouched', desc: 'Survive 2 minutes taking ≤10 damage',
       test: (r) => (r.durationSec || 0) >= 120 && (r.damageTaken || 0) <= 10 },
-    { id: 'polymath',    name: 'Polymath', desc: 'Finish investing in every skill category',
-      test: (r) => (r.diversity || 0) >= 0.999 },
+    // Replaced 'Polymath' (invest in every category) 2026-08-27: the tree pays
+    // for depth now, so an achievement paying for breadth was the game arguing
+    // with itself. A capstone is the end of one commitment — 3 levels in its
+    // own category before it opens — which is exactly the shape being asked for.
+    { id: 'capstone',    name: 'Singular', desc: 'Buy a capstone — the end of one way',
+      test: (r) => !!(r.finalSkills && (r.finalSkills.severance || r.finalSkills.wellspring)) },
     { id: 'master',      name: 'True Mastery', desc: 'Earn a Mastery score ≥75',
       test: (r) => (r.mastery || 0) >= 75 },
     // Zone control achievements

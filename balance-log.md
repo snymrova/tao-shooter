@@ -2400,3 +2400,86 @@ that far, 5 / 8 / 4. Exactly the shape wanted — a capstone is what a long run
 buys. The focus dividend runs 1.02 to its 1.14 ceiling, median 1.12 at 0.6 and
 1.11 at skill 1, against the old breadth rule's 1.06-1.12: same power band,
 different thing being paid for.
+
+---
+
+## 2026-08-27 — Score coherence: breadth → focus (no balance change)
+
+Not a balance batch: nothing in the sim reads Mastery, and the golden token is
+byte-identical (`npm test` 16/16). Logged here because it re-points a metric the
+rest of this log quotes.
+
+`amp.js` `diversity()` (0.10 of Mastery) and the `polymath` achievement both
+paid for **breadth** — categories touched — while the tree has paid for **depth**
+since the Phase 4 batch. `diversity()` is now `focus()`: the same shape as the
+focus dividend (depth in the deepest category over `DIVIDEND_CAP`, plus the
+dividend's own 10:4 weighting for a single point spent outside it), and it reads
+`DIVIDEND_DEPTH/CAP/SPLASH` off sim.js so a tree retune moves the score with it.
+`polymath` → `capstone` ("Singular", buy a capstone).
+
+Measured, 20 seeds × skills 1 / 0.6 / 0.3, bot unchanged:
+
+| skill | deepest cat (med, range) | old metric | new focus (med, range) | capstone | Mastery med |
+|---|---|---|---|---|---|
+| 1   | 7 (3–15) | 1.00, **pinned at 1.0 in 13/20** | 0.79 (0.50–1.00) | 9/20  | 85 → 85 |
+| 0.6 | 8 (2–21) | 1.00, pinned in 13/20 | 0.86 (0.14–1.00) | 12/20 | 78 → 78 |
+| 0.3 | 9 (3–16) | 1.00, pinned in 15/20 | 0.93 (0.50–1.00) | 13/20 | 73 → 73 |
+
+Two things worth keeping. **The old metric barely measured anything** — pinned at
+its maximum in 41 of 60 runs, so 10 points of Mastery were very nearly a
+participation award. And **the median score does not move** at any skill level
+(per-run delta -5..+2), so ranks and stored `bestMastery` stay comparable across
+the change; what moved is *which* runs earn those 10 points.
+
+Caveat on reading a focus score off any batch: the bot's `skillPriority` is a
+greedy first-affordable spread, not a human build. It is the instrument.
+
+---
+
+## 2026-08-27 — SIM_VERSION 13: aim quantization at the sim boundary (balance-neutral)
+
+Platform plan D2. `input.mouseX/Y` now snap to a **4 px world grid** at the top of
+`Game.update()`, before the `_onStep` recorder seam — with **full precision inside
+48 px of the player**, so close-range aim in a melee panic is untouched. This is a
+storage change wearing a sim change's clothes: the replay token stores aim once
+per input *change*, so a mouse that moves every frame writes a keyframe every
+frame.
+
+| | JSON | +gzip | codec v2 + gzip | as base64url |
+|---|---|---|---|---|
+| before (sv 12) | 301.6 KB | 112.1 KB | — | — |
+| after (sv 13) | 139.0 KB | 26.2 KB | **12.9 KB** | 17.2 KB |
+
+Same 131–143 s seed-7 victory. That is the difference between a run that is a
+database row and one that is a file.
+
+**The deadzone is what makes the grid safe.** A flat 4 px grid is invisible at
+normal engagement range (0.4–1.1° at 200–600 px) and violent when the cursor sits
+on the player (11° at 10 px). Measured over a full bot run, only **0.7 %** of
+keyframes are ever within 48 px — so the exemption costs **0.1 KB** and buys back
+exactly the feel the grid would have damaged.
+
+Quantizing in the sim rather than in the Shell and the bot is the same rule as
+every other determinism seam here: **one owner**. Two producers rounding
+independently is two producers that can drift.
+
+Paired batch, 100 seeds (501–600), bot skill 1.0, `--cap 300`:
+
+| | wins | p25 | median | p75 | mean | clean % |
+|---|---|---|---|---|---|---|
+| v12 baseline | 100/100 | 59.5 s | **80.3 s** | 106.7 s | 90.6 s | 91.1 |
+| v13 quantized | 100/100 | 63.2 s | **80.3 s** | 111.5 s | 92.3 s | 91.1 |
+
+Identical median, identical clean %, mean +1.7 s against a standard error of
+6.9 s — 0.25 SE, i.e. nothing. **Balance-neutral.**
+
+Worth recording because it nearly wasn't believed: a first pass at 40 seeds showed
+39/40 → 37/40 wins at skill 1.0 and 35/40 → 32/40 at 0.6, which reads like a real
+degradation of bot aim. It was noise — any sim change reshuffles the RNG stream,
+so paired *per-seed* comparison is meaningless across a version bump and only the
+distribution counts. At n=100 the effect vanished entirely. 40 seeds is not enough
+to see a 2 % effect, and it is enough to invent one.
+
+Engine v13 is frozen at `engine/v13/` (`node tools/freeze-engine.js`), with three
+seeded fixtures that `npm test` re-verifies on every run — so tokens recorded on
+this build keep replaying exactly, after the next bump and every one after that.

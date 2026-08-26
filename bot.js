@@ -32,7 +32,11 @@
   const DEFAULTS = {
     leadAim: true,
     // Covers every category, including the zone-control nodes, so batch runs
-    // actually exercise the whole tree (and produce a non-zero diversity score).
+    // actually exercise the whole tree. Note this is a greedy spread, NOT a
+    // human's build: the bot buys the first affordable node in this order, so
+    // it reads as "some depth in vital/offense plus a bit of everything". It is
+    // the instrument, not a model player — see TODOS.md before reading a focus
+    // score off a batch.
     // Capstones sit high, right behind survival: the greedy pass buys the first
     // AFFORDABLE node in this order, and a capstone costs ~4 cheap ranks, so
     // placing them lower meant the bot dribbled its purse away and never once

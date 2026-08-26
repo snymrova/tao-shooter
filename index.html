@@ -644,7 +644,26 @@ class Shell {
     const res = window.Store ? window.Store.recordRun(run) : null;
     if (res) game.store = res.save;
     this._record = { run, res };
+    this._archiveRun(game, run);
     return this._record;
+  }
+
+  // Keep the run itself, not just its numbers (platform plan Phase 1). The
+  // replay token was already recorded by share.js on every run and discarded at
+  // unload; this is where it starts outliving the page. Fire-and-forget: a
+  // storage failure must never touch the end screen the player is looking at.
+  _archiveRun(game, run) {
+    const store = window.RunStore, share = this.share;
+    if (!store || !share || !share.token) return;
+    store.put({
+      token: share.token,
+      run,
+      seed: game._seed,
+      sv: window.SIM_VERSION,
+      steps: share.token.steps,
+      dailyKey: this._dailyRun ? this._dailyKey : '',
+      poster: share.snapshot,          // the frozen final frame, downscaled by the store
+    }).catch((e) => console.warn('[runstore] could not archive run:', e && e.message));
   }
 
   _beginEnding(kind, dur, done) {
@@ -809,7 +828,7 @@ class Shell {
     });
 
     // focus dividend hint — depth in one category, plus one point outside it
-    const bonus = Math.round((game.player.diversity - 1) * 100);
+    const bonus = Math.round((game.player.focus - 1) * 100);
     let deepCat = null, deep = 0, total = 0;
     ALL_CATS.forEach(c => {
       const n = catLevels(game.skills, c);
@@ -1488,6 +1507,7 @@ document.addEventListener('DOMContentLoaded', () => {
 <script src="director.js"></script>
 <script src="bot.js"></script>
 <script src="replay.js"></script>
+<script src="runstore.js"></script>
 <script src="harness.js"></script>
 </body>
 </html>

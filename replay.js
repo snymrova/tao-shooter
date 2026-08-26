@@ -262,7 +262,256 @@
     return root.hashState(game);
   }
 
-  const api = { Recorder, ReplayController, validateToken, ReplayError, simulate };
+
+  // -------------------------------------------------------------------------
+  //  CODEC v2 (platform plan D1) — the wire and storage format.
+  // -------------------------------------------------------------------------
+  //  The JSON token stays the in-memory shape: it is what the tests read, what
+  //  the debugger prints, and what ReplayController consumes. It is a terrible
+  //  thing to store — 301 KB for a 131 s run before aim quantization, 139 KB
+  //  after. This codec is what makes a run a database row instead of a file:
+  //
+  //      JSON            139.0 KB
+  //      JSON + gzip      26.2 KB
+  //      encode + gzip    ~11   KB      <- this
+  //      ...as base64url  ~15   KB      (fits a URL, fits a POST body)
+  //
+  //  LAYOUT (little-endian). Every offset is byte-aligned; nothing is bit-packed,
+  //  because gzip already finds that structure and unaligned reads make the
+  //  decoder a place bugs hide.
+  //
+  //    magic   'TSR2'        4 B
+  //    ver     u8            = 2
+  //    sv      u8            SIM_VERSION the run was recorded on
+  //    flags   u16           reserved, 0
+  //    seed    u32
+  //    steps   u32
+  //    nInputs u32
+  //    nBuys   u16
+  //    nTools  u16
+  //    inputs[]   varint dStep | u16 mask (bit15 = firing) | aim
+  //    buys[]     varint dStep | u8 idLen | utf8 id
+  //    tools[]    varint dStep | u8 slot  | u16 col | u16 row
+  //    metaLen varint | utf8 JSON
+  //
+  //  AIM is the only clever part. Quantized aim (the 99.3% case, see
+  //  sim.js AIM_QUANT) is two i16 in GRID UNITS — one quarter the magnitude,
+  //  and delta-friendly. Close-range aim inside the deadzone is not on the grid
+  //  and must survive verbatim or the re-sim desyncs, so it is escaped: an i16
+  //  of -32768 (a grid coordinate of -131072 px, which no world can produce)
+  //  followed by two f32. Buy ids are written as strings rather than indices
+  //  into SKILL_DEFS deliberately — an index would silently re-point if the
+  //  table were ever reordered, and a token outlives the build that wrote it.
+
+  const MAGIC = 0x32525354;          // 'TSR2' little-endian
+  const CODEC_VER = 2;
+  const AIM_ESCAPE = -32768;
+  const Q = (root.AIM_QUANT != null ? root.AIM_QUANT : 4);
+
+  class Writer {
+    constructor() { this.buf = new Uint8Array(1024); this.n = 0; }
+    _need(k) {
+      if (this.n + k <= this.buf.length) return;
+      let cap = this.buf.length * 2;
+      while (cap < this.n + k) cap *= 2;
+      const b = new Uint8Array(cap); b.set(this.buf.subarray(0, this.n)); this.buf = b;
+    }
+    u8(v)  { this._need(1); this.buf[this.n++] = v & 0xff; }
+    u16(v) { this._need(2); this.buf[this.n++] = v & 0xff; this.buf[this.n++] = (v >>> 8) & 0xff; }
+    i16(v) { this.u16(v < 0 ? v + 0x10000 : v); }
+    u32(v) { this.u16(v & 0xffff); this.u16((v >>> 16) & 0xffff); }
+    f32(v) { this._need(4); new DataView(this.buf.buffer).setFloat32(this.n, v, true); this.n += 4; }
+    varint(v) {
+      v = v >>> 0;
+      do { let b = v & 0x7f; v >>>= 7; this.u8(v ? (b | 0x80) : b); } while (v);
+    }
+    str(s2) {
+      const bytes = utf8Encode(s2);
+      this.varint(bytes.length); this._need(bytes.length);
+      this.buf.set(bytes, this.n); this.n += bytes.length;
+    }
+    done() { return this.buf.slice(0, this.n); }
+  }
+
+  class Reader {
+    constructor(bytes) { this.b = bytes; this.n = 0; this.dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); }
+    u8()  { return this.b[this.n++]; }
+    u16() { const v = this.b[this.n] | (this.b[this.n + 1] << 8); this.n += 2; return v; }
+    i16() { const v = this.u16(); return v >= 0x8000 ? v - 0x10000 : v; }
+    u32() { const v = (this.u16() | (this.u16() << 16)) >>> 0; return v; }
+    f32() { const v = this.dv.getFloat32(this.n, true); this.n += 4; return v; }
+    varint() {
+      let v = 0, shift = 0, b;
+      do { b = this.u8(); v |= (b & 0x7f) << shift; shift += 7; } while (b & 0x80);
+      return v >>> 0;
+    }
+    str() { const len = this.varint(); const s2 = utf8Decode(this.b.subarray(this.n, this.n + len)); this.n += len; return s2; }
+  }
+
+  function utf8Encode(s2) {
+    if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s2);
+    return Uint8Array.from(Buffer.from(s2, 'utf8'));
+  }
+  function utf8Decode(bytes) {
+    if (typeof TextDecoder !== 'undefined') return new TextDecoder().decode(bytes);
+    return Buffer.from(bytes).toString('utf8');
+  }
+
+  const FIRE_BIT = 0x8000;   // mask bits 0..14 are keys/tools/weapons; bit15 is free
+
+  function encode(token) {
+    validateShape(token);
+    const w = new Writer();
+    w.u32(MAGIC);
+    w.u8(CODEC_VER);
+    w.u8(token.sv == null ? 0 : (token.sv & 0xff));
+    w.u16(0);
+    w.u32(token.seed >>> 0);
+    w.u32(token.steps >>> 0);
+    w.u32(token.inputs.length);
+    w.u16(token.buys.length);
+    w.u16((token.toolUses || []).length);
+
+    let prev = 0;
+    for (const row of token.inputs) {
+      const step = row[0] | 0, mask = row[1] | 0, mx = row[2], my = row[3], fire = row[4] ? 1 : 0;
+      w.varint(step - prev); prev = step;
+      w.u16((mask & 0x7fff) | (fire ? FIRE_BIT : 0));
+      const gx = mx / Q, gy = my / Q;
+      const onGrid = Number.isInteger(gx) && Number.isInteger(gy) &&
+                     gx > AIM_ESCAPE && gx < 32768 && gy >= -32768 && gy < 32768;
+      if (onGrid) { w.i16(gx); w.i16(gy); }
+      else { w.i16(AIM_ESCAPE); w.f32(mx); w.f32(my); }
+    }
+    prev = 0;
+    for (const b of token.buys) { w.varint((b[0] | 0) - prev); prev = b[0] | 0; w.str(String(b[1])); }
+    prev = 0;
+    for (const t of (token.toolUses || [])) {
+      w.varint((t[0] | 0) - prev); prev = t[0] | 0;
+      w.u8(t[1] & 0xff); w.u16(t[2] | 0); w.u16(t[3] | 0);
+    }
+    w.str(JSON.stringify(token.meta || {}));
+    return w.done();
+  }
+
+  function decode(bytes) {
+    if (!(bytes instanceof Uint8Array)) bytes = new Uint8Array(bytes);
+    const r = new Reader(bytes);
+    if (r.u32() !== MAGIC) throw new ReplayError('codec: bad magic (not a TSR2 token)');
+    const ver = r.u8();
+    if (ver !== CODEC_VER) throw new ReplayError('codec: unsupported codec version ' + ver);
+    const sv = r.u8();
+    r.u16();                                   // flags, reserved
+    const seed = r.u32(), steps = r.u32();
+    const nInputs = r.u32(), nBuys = r.u16(), nTools = r.u16();
+
+    const inputs = new Array(nInputs);
+    let prev = 0;
+    for (let i = 0; i < nInputs; i++) {
+      const step = prev + r.varint(); prev = step;
+      const packed = r.u16();
+      const mask = packed & 0x7fff, fire = (packed & FIRE_BIT) ? 1 : 0;
+      const gx = r.i16();
+      let mx, my;
+      if (gx === AIM_ESCAPE) { mx = r.f32(); my = r.f32(); }
+      else { mx = gx * Q; my = r.i16() * Q; }
+      inputs[i] = [step, mask, mx, my, fire];
+    }
+    const buys = new Array(nBuys);
+    prev = 0;
+    for (let i = 0; i < nBuys; i++) { const step = prev + r.varint(); prev = step; buys[i] = [step, r.str()]; }
+    const toolUses = new Array(nTools);
+    prev = 0;
+    for (let i = 0; i < nTools; i++) {
+      const step = prev + r.varint(); prev = step;
+      toolUses[i] = [step, r.u8(), r.u16(), r.u16()];
+    }
+    let meta = {};
+    try { meta = JSON.parse(r.str()) || {}; } catch (e) { meta = {}; }
+    return { v: 1, sv: sv || null, seed, steps, inputs, buys, toolUses, meta };
+  }
+
+  // Shape check for the ENCODER — deliberately not validateToken(), which also
+  // enforces sim-version freshness. Encoding an old token for archival is fine;
+  // only replaying one is not.
+  function validateShape(t) {
+    if (!t || typeof t !== 'object') throw new ReplayError('codec: not a token');
+    if (!Array.isArray(t.inputs) || !Array.isArray(t.buys)) throw new ReplayError('codec: inputs/buys missing');
+    if (!(t.seed >= 0)) throw new ReplayError('codec: bad seed');
+    if (t.inputs.length > 0xffffffff) throw new ReplayError('codec: too many inputs');
+    if (t.buys.length > 0xffff || (t.toolUses || []).length > 0xffff)
+      throw new ReplayError('codec: too many buys/tool uses');
+  }
+
+  // ---- gzip + base64url ------------------------------------------------------
+  // CompressionStream in the browser, zlib in node. Async either way so one call
+  // site works in both; the node path resolves immediately.
+  function gzip(bytes) {
+    if (typeof CompressionStream !== 'undefined') {
+      return new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip')))
+        .arrayBuffer().then((b) => new Uint8Array(b));
+    }
+    const zlib = _nodeZlib();
+    return Promise.resolve(new Uint8Array(zlib.gzipSync(Buffer.from(bytes))));
+  }
+  function gunzip(bytes) {
+    if (typeof DecompressionStream !== 'undefined') {
+      return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')))
+        .arrayBuffer().then((b) => new Uint8Array(b));
+    }
+    const zlib = _nodeZlib();
+    return Promise.resolve(new Uint8Array(zlib.gunzipSync(Buffer.from(bytes))));
+  }
+  function _nodeZlib() {
+    if (typeof require !== 'function') throw new ReplayError('codec: no gzip available in this runtime');
+    return require('zlib');
+  }
+
+  function toBase64Url(bytes) {
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const b64 = (typeof btoa !== 'undefined') ? btoa(bin) : Buffer.from(bytes).toString('base64');
+    return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+  function fromBase64Url(s2) {
+    const b64 = s2.replace(/-/g, '+').replace(/_/g, '/');
+    if (typeof atob !== 'undefined') {
+      const bin = atob(b64);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    }
+    return new Uint8Array(Buffer.from(b64, 'base64'));
+  }
+
+  const pack   = (token) => gzip(encode(token));
+  const unpack = (bytes) => gunzip(bytes).then(decode);
+  const packToString   = (token) => pack(token).then(toBase64Url);
+  const unpackFromString = (s2) => unpack(fromBase64Url(s2));
+
+  // Accept whatever a caller has: a token object, JSON text, packed bytes, or a
+  // base64url string. Storage and links change shape over time; callers should
+  // not have to care which one they were handed.
+  function decodeAny(input) {
+    if (input && typeof input === 'object' && !(input instanceof Uint8Array) && !(input instanceof ArrayBuffer))
+      return Promise.resolve(input);
+    if (input instanceof ArrayBuffer) input = new Uint8Array(input);
+    if (input instanceof Uint8Array) {
+      // gzip magic 1f 8b, else raw TSR2
+      if (input[0] === 0x1f && input[1] === 0x8b) return unpack(input);
+      return Promise.resolve(decode(input));
+    }
+    if (typeof input === 'string') {
+      const trimmed = input.trim();
+      if (trimmed[0] === '{') return Promise.resolve(JSON.parse(trimmed));
+      return unpackFromString(trimmed);
+    }
+    return Promise.reject(new ReplayError('codec: unrecognised token input'));
+  }
+
+  const api = { Recorder, ReplayController, validateToken, ReplayError, simulate,
+    encode, decode, pack, unpack, packToString, unpackFromString, decodeAny,
+    toBase64Url, fromBase64Url, CODEC_VER };
   for (const k in api) root[k] = api[k];
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

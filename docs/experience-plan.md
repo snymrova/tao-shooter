@@ -155,9 +155,14 @@ Gate: golden token unchanged (E edits add fields only); new events appear in a h
     skill 0.6 that was entirely the bot orbiting wardens instead of closing
     anchors.
 
-    Still owed, and deliberately not folded in here: `amp.js` `diversity()`
-    (0.10 of Mastery) and the `polymath` achievement still pay for touching every
-    category while the tree now pays for depth. Scoring and copy, not balance.
+    ~~Still owed: `amp.js` `diversity()` (0.10 of Mastery) and the `polymath`
+    achievement still pay for touching every category while the tree now pays
+    for depth.~~ **Done 2026-08-27** — `focus()` replaces `diversity()` with the
+    dividend's own shape, `polymath` → **Singular** (buy a capstone), and
+    `player.diversity` is renamed `player.focus`. Score-neutral at the median
+    (Mastery 85/78/73 unchanged at skills 1/0.6/0.3) while the metric went from
+    pinned at 1.0 in 41 of 60 runs to a 0.14–1.00 spread. Golden token
+    byte-identical. balance-log.md "2026-08-27 — Score coherence".
 
 Gate: skill 1 / 0.6 / 0.3 win rates within ±2 of the v11 baseline (20/16/9 of 20), median arc 95–200 s, balance-log entry. **Met** — medians 76.5 / 134.7 / 160.8 s, all inside the band; win rates at or above baseline at every level once the instrument is held constant.
 

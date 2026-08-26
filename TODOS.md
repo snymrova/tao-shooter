@@ -62,12 +62,22 @@ objective gate, not the player's hands** — every low-skill number logged befor
 today was measured with a bot that stopped walking toward the objective whenever
 anything came near it.
 
-**Open follow-up (P, not S): the score still pays for breadth.** `amp.js`
-`diversity()` (weight 0.10 of Mastery) and the `polymath` achievement in
-`storage.js` both reward touching every category, while the tree now rewards
-depth. Nothing in the sim reads them, so this is a scoring-and-copy pass, not a
-balance one — but until it happens the game says two different things about what
-a good build is.
+~~**Open follow-up (P, not S): the score still pays for breadth.**~~ —
+**RESOLVED 2026-08-27.** `amp.js` `diversity()` → `focus()`: same 0.10 weight,
+but the metric is now the dividend's own shape (depth in the deepest category
+over `DIVIDEND_CAP`, plus its 10:4 weighting for a single point outside), read
+off sim.js's `DIVIDEND_*` so a tree retune moves the score with it.
+`storage.js` `polymath` ("invest in every category") → `capstone` / **Singular**
+("buy a capstone"). `player.diversity` renamed `player.focus` — it has been the
+focus dividend multiplier since Phase 4, not a diversity score. Golden token
+byte-identical (`npm test` 16/16); Mastery medians unmoved at every skill level
+while the metric went from pinned-at-1.0 in 41 of 60 runs to a 0.14–1.00 spread.
+See balance-log.md "2026-08-27 — Score coherence".
+
+**Left behind by that pass:** the bot's `skillPriority` is a greedy
+first-affordable spread, so it builds shallow-ish by construction and is not a
+model of a human build. Fine as an instrument — but changing it changes every
+balance number in this log, so it is deliberately untouched.
 
 ### ~~Corruption + lava explosion is unreachable~~ — RESOLVED 2026-08-26 (SIM_VERSION 12)
 - **Found:** 2026-08-26, while instrumenting the `reaction` emit (experience plan
@@ -177,7 +187,18 @@ a good build is.
   `run.heap {peakMB,lastMB}` (Chrome only). Measured 2026-08-25: JS heap
   3–6 MB in play; atlases 14 MB decoded; canvases ~20 MB; tab ≈ 40–50 MB.
 
-### Mouse aim quantization
+### ~~Mouse aim quantization~~ — DONE 2026-08-27 (SIM_VERSION 13)
+- Shipped as platform plan D2, but **in the sim, not in the Shell + bot**: two
+  producers rounding independently is two producers that can drift, so
+  `Game.update()` snaps `input.mouseX/Y` before the recorder seam. 4 px grid,
+  full precision within 48 px of the player (that exemption costs 0.1 KB and
+  saves the melee-range aim feel). Token for a 143 s run: 301.6 KB JSON →
+  **12.9 KB** via the new codec. Balance-neutral at n=100 paired seeds.
+- `?replay=<token>` links are unblocked by this: 17.2 KB of base64url. Still
+  wants a short id rather than an inline token for anything a chat app will
+  touch — see docs/platform-plan.md Phase 2.
+
+### ~~Mouse aim quantization (original note)~~
 - **What:** Quantize mouseX/mouseY at the source (Shell + bot) to reduce replay token size
 - **Why:** Tokens store aim full-precision — every frame change adds a float pair. Quantizing
   to ~4px grid would RLE-compress aim data significantly for Phase 3 share-over-network

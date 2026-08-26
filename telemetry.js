@@ -112,7 +112,7 @@
         // derived skill metrics (filled at run-finish)
         accuracy: 0,
         survival: 0,
-        diversity: 0,
+        focus: 0,
         killsPerMin: 0,
         grace: 0,
         mastery: 0,
@@ -194,12 +194,12 @@
       r.purifiedTiles = this._game ? (this._game._purifiedTiles || 0) : 0;
       const territoryFrac = outcome === 'victory' ? 1 : Math.min(1, (r.cleanPct || 0) / 0.70);
       if (root.AMP) {
-        r.diversity = +root.AMP.diversity(r.finalSkills).toFixed(3);
+        r.focus = +root.AMP.focus(r.finalSkills).toFixed(3);
         r.grace = +root.AMP.grace({ purifiedTiles: r.purifiedTiles, durationSec: r.durationSec,
                                     damageTaken: r.damageTaken }).toFixed(3);
         r.mastery = root.AMP.mastery({
           accuracy: r.accuracy, survival: r.survival, eAPMpeak: bs.peakEAPM,
-          killsPerMin: r.killsPerMin, diversity: r.diversity, territoryFrac, grace: r.grace,
+          killsPerMin: r.killsPerMin, focus: r.focus, territoryFrac, grace: r.grace,
         });
         r.rank = root.AMP.rank(r.mastery);
       }

@@ -1,0 +1,11 @@
+{
+  "versions": [
+    {
+      "simVersion": 13,
+      "dir": "v13",
+      "frozenAt": "2026-08-26T19:54:06.676Z",
+      "commit": "6bce1514f57923742d0df32a206335a7a1df6a79"
+    }
+  ],
+  "current": 13
+}

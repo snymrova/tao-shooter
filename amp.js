@@ -110,17 +110,38 @@
     }
   }
 
-  // ---- distinct skill categories invested in (build diversity) ----
-  function diversity(finalSkills) {
+  // ---- build focus: depth in one way, plus one step outside it ----
+  // This used to measure the OPPOSITE of what the tree pays for. It returned
+  // the fraction of skill categories a run touched, while sim.js pays a focus
+  // dividend for DEPTH (+1%/level in the deepest category, capped) plus a flat
+  // bonus for a single point spent elsewhere — so the arithmetically optimal
+  // build scored badly on the one metric named after build shape, and the game
+  // said two different things about what a good build is. It also barely
+  // discriminated: over a 30-run probe (skills 1/0.6/0.3) the old value was
+  // pinned at 1.000 in 23 of them.
+  // Same shape and same ceiling as the dividend, and the split between the two
+  // halves is the dividend's own 10:4, read off sim.js so a retune there moves
+  // the score with it.
+  function focus(finalSkills) {
     const defs = root.SKILL_DEFS;
-    if (!defs) return 0;
-    const cats = new Set(), invested = new Set();
+    if (!defs || !finalSkills) return 0;
+    const byCat = {};
+    let total = 0;
     defs.forEach((d) => {
-      const c = d.cat || 'misc';
-      cats.add(c);
-      if (finalSkills && finalSkills[d.id] > 0) invested.add(c);
+      const lvl = finalSkills[d.id] || 0;
+      if (lvl > 0) {
+        const c = d.cat || 'misc';
+        byCat[c] = (byCat[c] || 0) + lvl;
+        total += lvl;
+      }
     });
-    return cats.size ? invested.size / cats.size : 0;
+    let deep = 0;
+    for (const c in byCat) if (byCat[c] > deep) deep = byCat[c];
+    const cap    = root.DIVIDEND_CAP   != null ? root.DIVIDEND_CAP   : 10;
+    const depth  = (root.DIVIDEND_DEPTH  != null ? root.DIVIDEND_DEPTH  : 0.01) * cap;
+    const splash =  root.DIVIDEND_SPLASH != null ? root.DIVIDEND_SPLASH : 0.04;
+    const wOpen  = splash / (depth + splash);
+    return (1 - wOpen) * clamp01(deep / cap) + wOpen * (total > deep ? 1 : 0);
   }
 
   // ---- Mastery score (0-100) from a run's aggregate metrics ----
@@ -144,7 +165,12 @@
   // to `grace` — how much ground the run healed per minute, and how little it
   // bled doing it. Bands from a 30-run headless probe (skills 1/0.6/0.3):
   // purified tiles/min 190-530 (300 = full), damageTaken 0-240 (200 = none).
-  const W = { acc: 0.22, surv: 0.20, apm: 0.08, kpm: 0.10, grace: 0.15, div: 0.10, territory: 0.15 };
+  //
+  // Renamed and redefined 2026-08-27: `div` (breadth of categories touched)
+  // became `focus` (depth in one, plus a step outside), same 0.10 weight. The
+  // weight was never the problem — the metric was measuring the opposite of
+  // what the tree rewards. See focus() above.
+  const W = { acc: 0.22, surv: 0.20, apm: 0.08, kpm: 0.10, grace: 0.15, focus: 0.10, territory: 0.15 };
   function grace(s) {
     const perMin = (s.durationSec || 0) > 0 ? (s.purifiedTiles || 0) / ((s.durationSec) / 60) : 0;
     const healed = clamp01(perMin / 300);
@@ -158,11 +184,11 @@
       apm:       clamp01((s.eAPMpeak || 0) / 180),            // 180 eAPM = full marks
       kpm:       clamp01((s.killsPerMin || 0) / 30),          // 30 kills/min = full marks
       grace:     s.grace != null ? clamp01(s.grace) : grace(s),
-      div:       clamp01(s.diversity || 0),
+      focus:     clamp01(s.focus || 0),
       territory: clamp01(s.territoryFrac || 0),
     };
     const score = 100 * (n.acc*W.acc + n.surv*W.surv + n.apm*W.apm + n.kpm*W.kpm +
-                         n.grace*W.grace + n.div*W.div + n.territory*W.territory);
+                         n.grace*W.grace + n.focus*W.focus + n.territory*W.territory);
     return Math.round(score);
   }
 
@@ -180,7 +206,7 @@
     return r;
   }
 
-  const api = { create: () => new Tracker(), Tracker, mastery, grace, rank, diversity, RANKS, WINDOW_SEC, W };
+  const api = { create: () => new Tracker(), Tracker, mastery, grace, rank, focus, RANKS, WINDOW_SEC, W };
   root.AMP = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
