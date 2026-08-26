@@ -19,8 +19,9 @@
  *                    then draw the tail through the live Shell at real time
  *                    while a MediaRecorder captures it. Costs nothing during
  *                    play — no chunks in RAM, no opt-in — and works for every
- *                    run. Silent (SFX is bound to the live game), which is how
- *                    Reels/TikTok clips get used anyway (music goes on top).
+ *                    run. Audio comes from a second Sfx mixed off-screen into
+ *                    the recorder (SFX.Sfx.forRecording) — the speakers stay
+ *                    quiet while the end screen is up. Muted live ⇒ silent clip.
  * ========================================================================== */
 (function () {
   'use strict';
@@ -127,10 +128,11 @@
       const shell = this.shell, tok = this.token;
       this.clipBusy = true;
       const yieldFrame = () => new Promise((r) => setTimeout(r, 0));
-      let g2, ctrl, liveVfx, resumed = false;
+      let g2, ctrl, liveVfx, clipSfx = null, resumed = false;
       const resume = () => {
         if (resumed) return; resumed = true;
         shell.vfx = liveVfx;
+        if (clipSfx) { try { clipSfx.master.disconnect(); } catch (e) {} clipSfx = null; }
         if (shell._run && !shell._looping) { shell.game.lastT = performance.now(); shell._looping = true; shell.loop(); }
       };
       try {
@@ -152,11 +154,18 @@
         shell._raf = null; shell._looping = false;
         liveVfx = shell.vfx;
         shell.vfx = root.VFX ? root.VFX.create().attach(g2) : null;
+        // Off-screen SFX bound to the replay game, routed into the recorder only.
+        const liveSfx = shell.sfx;
+        const SfxCls = root.SFX && root.SFX.Sfx;
+        if (SfxCls && SfxCls.forRecording && liveSfx && liveSfx.ctx && !liveSfx.muted) {
+          try { clipSfx = SfxCls.forRecording(liveSfx, g2); } catch (e) { clipSfx = null; }
+        }
         // 3) record the tail at real time
         const mime = pickMime();
         const ext = mime && mime.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
         const stream = shell.canvas.captureStream(60);
-        const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: VIDEO_BPS });
+        if (clipSfx) for (const t of clipSfx.stream.getAudioTracks()) stream.addTrack(t);
+        const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: VIDEO_BPS, audioBitsPerSecond: AUDIO_BPS });
         const chunks = [];
         rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
         const done = new Promise((res) => { rec.onstop = res; });
@@ -177,11 +186,13 @@
           requestAnimationFrame(frame);
         });
         rec.stop(); await done;
+        const hadAudio = !!clipSfx;
         resume();
         this._dropClip();
         this.clipBlob = new Blob(chunks, { type: mime.split(';')[0] });
         this.clipUrl = URL.createObjectURL(this.clipBlob);
         this.clipExt = ext;
+        this.clipHasAudio = hadAudio;
         return this.clipBlob;
       } catch (e) {
         console.warn('[share] highlight failed', e);
@@ -460,7 +471,7 @@
         if (blob) {
           clipBtn.textContent = 'Share highlight (' + (blob.size / 1048576).toFixed(1) + ' MB)';
           clipBtn.classList.add('primary');
-          say('Highlight ready — ' + HL_SECONDS + ' s, silent, 9:16-crop it in the app');
+          say('Highlight ready — ' + HL_SECONDS + ' s' + (this.clipHasAudio ? ' with sound' : ', silent (sound was off)') + ', 9:16-crop it in the app');
         } else {
           clipBtn.textContent = 'Highlight unavailable';
           clipBtn.disabled = true;

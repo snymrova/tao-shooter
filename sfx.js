@@ -73,18 +73,22 @@
       this._game = null;
     }
 
-    attach(game) {
+    // opts.headless: skip the global unlock / mute-hotkey listeners (used by
+    // forRecording, whose Sfx must never touch the page or the speakers).
+    attach(game, opts) {
       if (!game || !game.on) return this;
       this._game = game;
 
-      // Autoplay policy: the context can only start from a user gesture.
-      const unlock = () => this._ensureCtx();
-      root.addEventListener('pointerdown', unlock, { capture: true });
-      root.addEventListener('keydown', unlock, { capture: true });
+      if (!(opts && opts.headless)) {
+        // Autoplay policy: the context can only start from a user gesture.
+        const unlock = () => this._ensureCtx();
+        root.addEventListener('pointerdown', unlock, { capture: true });
+        root.addEventListener('keydown', unlock, { capture: true });
 
-      root.addEventListener('keydown', (e) => {
-        if ((e.key === 'm' || e.key === 'M') && !e.repeat) this.toggleMute();
-      });
+        root.addEventListener('keydown', (e) => {
+          if ((e.key === 'm' || e.key === 'M') && !e.repeat) this.toggleMute();
+        });
+      }
 
       game.on('shotFired',       (d) => this._shot(d));
       game.on('hit',             (d) => this._hit(d));
@@ -124,12 +128,37 @@
       const AC = root.AudioContext || root.webkitAudioContext;
       if (!AC) return;
       const ctx = new AC();
+      this._buildGraph(ctx, ctx.destination);
+      if (ctx.state === 'suspended') ctx.resume();
+    }
+
+    // Off-screen mixer for the highlight clip: shares the live context (already
+    // unlocked by the gesture that started the run) but owns its own
+    // master/echo bus routed into a MediaStreamAudioDestinationNode, so the
+    // re-render is captured by the recorder and never reaches the speakers.
+    // Exposes .stream (add its tracks to the recorder) and .master (disconnect
+    // when done). Inherits the live mute state; the caller checks that first.
+    static forRecording(liveSfx, game) {
+      if (!liveSfx || !liveSfx.ctx) return null;
+      const s = new Sfx();
+      s.muted = false;                       // caller only asks when live is audible
+      const sink = liveSfx.ctx.createMediaStreamDestination();
+      s._buildGraph(liveSfx.ctx, sink);
+      s.stream = sink.stream;
+      s._sink = sink;
+      return s.attach(game, { headless: true });
+    }
+
+    // Builds master → compressor → sink, the golden echo bus, and the shared
+    // noise buffer on ctx. Shared by the live path (sink = ctx.destination) and
+    // the recording path (sink = MediaStreamAudioDestinationNode).
+    _buildGraph(ctx, sink) {
       this.ctx = ctx;
 
       const comp = ctx.createDynamicsCompressor();   // safety limiter
       comp.threshold.value = -18; comp.knee.value = 24;
       comp.ratio.value = 8; comp.attack.value = 0.003; comp.release.value = 0.25;
-      comp.connect(ctx.destination);
+      comp.connect(sink);
 
       this.master = ctx.createGain();
       this.master.gain.value = 0.5;
@@ -148,8 +177,6 @@
       const ch = buf.getChannelData(0);
       for (let i = 0; i < ch.length; i++) ch[i] = fxr(-1, 1);
       this._noiseBuf = buf;
-
-      if (ctx.state === 'suspended') ctx.resume();
     }
 
     _ok(kind, minGap) {
