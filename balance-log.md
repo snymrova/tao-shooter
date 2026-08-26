@@ -1796,3 +1796,120 @@ Spread across all 30 runs widens 62–96 → 54–97: activity and body count no
 | 0.3 | 8 | gameover | 42.8 | 78 | 142 | 0.327 | 54 |
 | 0.3 | 9 | victory | 159.2 | 859 | 151.2 | 0.622 | 80 |
 | 0.3 | 10 | gameover | 61.7 | 300 | 124 | 0.676 | 70 |
+
+## Batch 2026-08-26 15:15:30 — Phase 4 batch step 1/6 ISOLATED: corruption+lava explosion guard fixed (world.js _react lo=LAVA/hi=CORRUPTION; dead since first commit). SIM_VERSION 11 -> 12. Paired vs 2026-08-25 11:35 v11 baseline (20/16/9, medians 106.7/196.6/135.2).
+
+`runs=20 seed=1 cap=300s terraform=true skills=1,0.6,0.3`
+
+### skill=1 — win 19/20 (deaths 0, timeouts 1) | win time min/med/max 50.9/128.8/236.3s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 144.0 | 88.6 | 0/4 |
+| 2 | win | 166.7 | 86.9 | 0/5 |
+| 3 | win | 134.7 | 91.4 | 0/5 |
+| 4 | win | 163.2 | 83.4 | 0/5 |
+| 5 | win | 72.0 | 91.7 | 0/3 |
+| 6 | win | 63.5 | 97.4 | 0/3 |
+| 7 | win | 100.5 | 91.5 | 0/4 |
+| 8 | win | 156.3 | 85.3 | 0/4 |
+| 9 | win | 80.3 | 90.3 | 0/5 |
+| 10 | win | 63.5 | 94.9 | 0/4 |
+| 11 | win | 168.6 | 82.0 | 0/5 |
+| 12 | timeout | 299.8 | 72.1 | 1/5 |
+| 13 | win | 101.1 | 84.2 | 0/5 |
+| 14 | win | 50.9 | 96.2 | 0/3 |
+| 15 | win | 236.3 | 85.8 | 0/4 |
+| 16 | win | 130.1 | 91.2 | 0/5 |
+| 17 | win | 91.2 | 85.0 | 0/5 |
+| 18 | win | 128.8 | 86.7 | 0/3 |
+| 19 | win | 57.9 | 94.0 | 0/5 |
+| 20 | win | 177.9 | 88.9 | 0/3 |
+
+### skill=0.6 — win 15/20 (deaths 2, timeouts 3) | win time min/med/max 72.0/158.7/297.6s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 102.9 | 93.8 | 0/4 |
+| 2 | win | 169.1 | 86.7 | 0/5 |
+| 3 | timeout | 299.8 | 79.5 | 2/5 |
+| 4 | win | 272.0 | 81.6 | 0/5 |
+| 5 | win | 91.2 | 86.9 | 0/3 |
+| 6 | win | 211.8 | 86.3 | 0/3 |
+| 7 | win | 240.8 | 80.6 | 0/4 |
+| 8 | win | 158.7 | 88.2 | 0/4 |
+| 9 | win | 109.9 | 89.1 | 0/5 |
+| 10 | win | 124.8 | 86.9 | 0/4 |
+| 11 | win | 200.3 | 79.5 | 0/5 |
+| 12 | timeout | 299.8 | 75.7 | 1/5 |
+| 13 | death | 57.7 | 80.2 | 3/5 |
+| 14 | win | 85.9 | 92.3 | 0/3 |
+| 15 | win | 267.8 | 82.1 | 0/4 |
+| 16 | win | 297.6 | 85.0 | 0/5 |
+| 17 | win | 102.9 | 83.2 | 0/5 |
+| 18 | death | 89.9 | 77.8 | 2/3 |
+| 19 | win | 72.0 | 91.0 | 0/5 |
+| 20 | timeout | 299.7 | 72.4 | 1/3 |
+
+### skill=0.3 — win 7/20 (deaths 8, timeouts 5) | win time min/med/max 86.9/135.2/243.5s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | death | 93.5 | 91.4 | 2/4 |
+| 2 | win | 154.7 | 79.9 | 0/5 |
+| 3 | death | 127.1 | 71.5 | 3/5 |
+| 4 | timeout | 299.7 | 68.2 | 1/5 |
+| 5 | win | 135.2 | 84.6 | 0/3 |
+| 6 | win | 200.3 | 84.0 | 0/3 |
+| 7 | win | 243.5 | 75.8 | 0/4 |
+| 8 | death | 122.2 | 76.6 | 3/4 |
+| 9 | death | 127.4 | 63.6 | 4/5 |
+| 10 | death | 60.8 | 83.6 | 2/4 |
+| 11 | win | 103.2 | 87.2 | 0/5 |
+| 12 | timeout | 299.8 | 42.9 | 2/5 |
+| 13 | timeout | 299.8 | 73.9 | 2/5 |
+| 14 | win | 86.9 | 92.6 | 0/3 |
+| 15 | timeout | 299.7 | 67.6 | 2/4 |
+| 16 | timeout | 299.8 | 80.9 | 1/5 |
+| 17 | win | 100.0 | 85.2 | 0/5 |
+| 18 | death | 148.6 | 73.8 | 2/3 |
+| 19 | death | 55.0 | 85.1 | 4/5 |
+| 20 | death | 127.5 | 71.0 | 2/3 |
+
+
+### Addendum 2026-08-26 — lava-guard batch above is NOISE, not a regression
+
+The 15:15 table reads -1/-1/-2 vs the v11 baseline, which looks like a tax. It
+is not. Two things make the single-batch read unusable here:
+
+1. **Most seeds re-roll.** The guard fix changes tile state, so every run that
+   has any explosion diverges into a different run from that moment — different
+   spawner draws, different enemy AI. Seeds with zero explosions (3, 5, 7, 19 at
+   skill 0.3) are byte-identical to the baseline. ~15 of 20 seeds diverged, and
+   at skill 0.3 the baseline is a 45% coin flip, so 1σ ≈ 1.9 wins. A 2-win swing
+   is inside one sigma.
+2. **The blast never touches the player.** Instrumented `player.hurt` on the
+   three flipped seeds (1, 9, 18 at skill 0.3): `blastDmgToPlayer = 0` on all of
+   them. Explosions fire out in the map where spreading corruption meets a
+   natural lava pool, far from the bot — the 12-damage/80px branch effectively
+   does not fire in bot play. The flips are divergence, not difficulty.
+   `_clearRadius` collateral audited too: it overwrites only corruption and lava
+   (13/2, 2/1, 3/1 tiles on seeds 1/2/4) — it never ate the bot's water.
+
+**Independent sample, seeds 21-40, same code both sides:**
+
+| skill | BASE (v11) | FIXED (v12) |
+|---|---|---|
+| 1 | 20/20, med 86.9s | 20/20, med 70.9s |
+| 0.6 | 18/20 (1d,1t), med 129.3s | 18/20 (0d,2t), med 113.3s |
+| 0.3 | 13/20 (3d,4t), med 123.5s | 14/20 (1d,5t), med 125.6s |
+
+**Pooled over 40 seeds** (1-20 + 21-40): skill 1 40/40 → 39/40, skill 0.6
+34/40 → 33/40, skill 0.3 22/40 → 21/40. Deaths at the floor identical (9 → 9).
+-1 win at every level with the sign of the median going the other way (faster on
+21-40) is the signature of noise. **Verdict: balance-neutral, gate passed.**
+
+Lesson for the remaining five changes in the Phase 4 batch: any edit that
+perturbs tile state re-rolls most seeds, so a 20-seed single batch cannot resolve
+a ±2 effect. Read them against 40 seeds, and treat the per-seed identical rows as
+the control group.

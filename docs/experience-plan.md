@@ -129,8 +129,13 @@ Gate: golden token unchanged (E edits add fields only); new events appear in a h
     - Enemies spawn at a living corruption tile ≥ 400 px from the player, else edge (`sim.js:694-701`): the blight visibly births its symptoms.
     - Keeper sub-50% enrage (already in TODOS) + drum lane doubles.
     - Build identity: two capstone nodes requiring 3 in one category; dividend retuned to reward depth + one off-category.
-    - **Corruption + lava explosion guard** (`world.js` `_react`, see TODOS.md):
-      dead code since forever, and fixing it changes tile outcomes AND damage.
+    - ~~**Corruption + lava explosion guard**~~ **DONE 2026-08-26** — guard
+      swapped to `lo === TILE.LAVA && hi === TILE.CORRUPTION`, SIM_VERSION
+      11 → 12 (the batch's single bump). Measured balance-neutral over 40
+      pooled seeds; see balance-log.md "Addendum 2026-08-26". Caveat worth
+      carrying into the rest of the batch: any tile-state edit re-rolls most
+      seeds, so a 20-seed batch cannot resolve a ±2 effect — read the
+      remaining five changes against 40 seeds.
     Bot follow-up in the same batch: warden strafe-flank.
 
 Gate: skill 1 / 0.6 / 0.3 win rates within ±2 of the v11 baseline (20/16/9 of 20), median arc 95–200 s, balance-log entry.

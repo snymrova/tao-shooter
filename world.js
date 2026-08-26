@@ -594,7 +594,13 @@
       }
 
       // corruption + lava → explosion (clears both, area damage)
-      if (lo === TILE.CORRUPTION && hi === TILE.LAVA) {
+      // NOTE the operand order: the pair is canonicalised lo=min/hi=max above,
+      // and LAVA is 2 while CORRUPTION is 3. Written the other way round (as it
+      // was from the first commit until 2026-08-26) this guard can never hold,
+      // and the whole explosion path below — _clearRadius on both tiles, the
+      // screen shake, 25 damage in an 80px radius, 12 to the player — is dead.
+      // The two neighbouring reactions only work by luck of alphabetical order.
+      if (lo === TILE.LAVA && hi === TILE.CORRUPTION) {
         return {
           colA, rowA, colB, rowB,
           newA: TILE.GRASS, newB: TILE.GRASS,

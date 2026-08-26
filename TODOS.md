@@ -2,7 +2,7 @@
 
 ## Deferred Items
 
-### Corruption + lava explosion is unreachable — OPEN, for the Phase 4 sim batch (S)
+### ~~Corruption + lava explosion is unreachable~~ — RESOLVED 2026-08-26 (SIM_VERSION 12)
 - **Found:** 2026-08-26, while instrumenting the `reaction` emit (experience plan
   item 13). A 3-seed headless probe and a live browser probe both reported
   `explosion: 0` no matter what was painted next to what.
@@ -16,16 +16,28 @@
   branch in the apply loop (`_clearRadius` on both tiles) and, in `sim.js`, the
   screen shake, 25 damage to enemies within 80 px and 12 to the player. Lava has
   therefore never been an offensive answer to corruption, only a hazard.
-- **Fix:** swap the guard to `lo === TILE.LAVA && hi === TILE.CORRUPTION`.
-  One line, but it changes tile outcomes AND damage, so it is a sim edit:
-  SIM_VERSION bump + a paired 20-seed batch. Fold it into the Phase 4 batch
-  (spawn floor, corruption-born spawns, Keeper enrage, build identity) so one
-  bump covers them all — and expect it to make lava genuinely useful, which the
-  Director's difficulty curve has never been tuned against.
+- **Fix applied:** guard swapped to `lo === TILE.LAVA && hi === TILE.CORRUPTION`
+  (`world.js` `_react`), with a comment pinning why the operand order matters.
+  SIM_VERSION 11 → 12 — the single bump that will cover the rest of the Phase 4
+  batch (spawn floor, corruption-born spawns, Keeper enrage, build identity).
+- **Balance: neutral.** Pooled 40 seeds (1-20 + 21-40) vs the v11 baseline:
+  skill 1 40/40 → 39/40, 0.6 34/40 → 33/40, 0.3 22/40 → 21/40, deaths at the
+  floor unchanged (9 → 9). -1 at every level with medians moving the other way
+  is noise; see the "Addendum 2026-08-26" entry in balance-log.md for why a
+  single 20-seed batch could not resolve this (most seeds re-roll on any tile
+  perturbation) and for the instrumentation that ruled out a difficulty tax.
+- **What it does NOT do (measured, not assumed):** the 12-damage/80px player
+  branch never fires in bot play — blasts happen where spreading corruption
+  meets a natural lava pool, far from the player. `_clearRadius` overwrites only
+  corruption and lava; it never ate the bot's water. So the intended "lava is
+  now an offensive answer to corruption" only becomes real when a *human*
+  deliberately paints lava onto corruption. Worth a human run before the batch
+  ships, and the first-time Corrupt-tool hint can now truthfully say it again.
 - **Already in place:** vfx draws an orange burst + ring and the plan's copy
-  treats the reaction as real; both start working the moment the guard is fixed.
-  The first-time corrupt-tool hint was reworded away from "it burns where it
-  meets lava" because that is currently false.
+  treats the reaction as real; both went live the moment the guard was fixed.
+  The first-time corrupt-tool hint had been reworded away from "it burns where
+  it meets lava" because that was false — it is true again now, so restoring
+  that wording is a small open follow-up (`sim.js` hint copy).
 
 
 ### ~~Anchor balance: the game is rushable~~ — RESOLVED 2026-08-23 (shield v7)

@@ -58,7 +58,7 @@ const REBIRTH_RADIUS     = 360;     // px: range of the Rebirth spread-resistanc
 // (enemy stats, spawn rules, skill math, RNG usage). Replay tokens carry this; a
 // mismatch means an old token would re-sim WRONG, so the renderer refuses it
 // instead of producing a garbage clip. (CQ3)
-const SIM_VERSION = 11;  // Enemy roster v11: spitter/splitter/shard/warden + Guardian boss
+const SIM_VERSION = 12;  // Phase 4 sim batch: corruption+lava explosion guard fixed (was dead code)
 
 // ---------- RNG ----------
 // mulberry32 — tiny, fast, seedable PRNG. ONE implementation; both the SIM
