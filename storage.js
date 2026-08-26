@@ -27,17 +27,18 @@
     bestMastery: 0, bestTao: 0, peakAPM: 0, bestCombo: 0,
     bestCleanPct: 0, bestDurationSec: 0, runs: 0, wins: 0, lastMastery: 0,
     achievements: {},   // id -> earnedAt (ms)
+    hints: {},          // id -> shownAt (ms) — first-time teaching lines
   };
 
   // Achievement catalogue — each tests a finished telemetry run object.
   const ACHIEVEMENTS = [
-    { id: 'first_blood', name: 'First Blood', desc: 'Finish your first run',
+    { id: 'first_blood', name: 'First Step', desc: 'Finish your first run',
       test: () => true },
     { id: 'ascended',    name: 'Ascended', desc: 'Earn the Sage rank or better',
       test: (r) => (r.mastery || 0) >= 78 },
     { id: 'marksman',    name: 'Marksman', desc: 'Finish with ≥55% accuracy',
       test: (r) => (r.accuracy || 0) >= 0.55 && r.shotsFired >= 40 },
-    { id: 'frenzy',      name: 'Frenzy', desc: 'Peak ≥150 effective APM',
+    { id: 'frenzy',      name: 'Quickening', desc: 'Peak ≥150 effective APM',
       test: (r) => (r.botStats && r.botStats.peakEAPM || 0) >= 150 },
     { id: 'untouched',   name: 'Untouched', desc: 'Survive 2 minutes taking ≤10 damage',
       test: (r) => (r.durationSec || 0) >= 120 && (r.damageTaken || 0) <= 10 },
@@ -52,7 +53,7 @@
       test: (r) => (r.cleanPct || 0) >= 0.60 && (r.durationSec || 0) >= 120 },
     { id: 'purifier',    name: 'Purifier', desc: 'Purify 500 corruption tiles in one run',
       test: (r) => (r.purifiedTiles || 0) >= 500 },
-    { id: 'slayer',      name: 'Anchor Slayer', desc: 'Destroy 3 corruption anchors in one run',
+    { id: 'slayer',      name: 'Uprooter', desc: 'Destroy 3 corruption anchors in one run',
       test: (r) => (r.anchorsDestroyed || 0) >= 3 },
     { id: 'survivor',    name: 'Last Stand', desc: 'Win with ≤10% HP remaining',
       test: (r) => r.outcome === 'victory' && (r.minHpFrac || 1) <= 0.10 },
@@ -64,8 +65,9 @@
       const raw = JSON.parse(root.localStorage.getItem(KEY));
       const s = Object.assign({}, DEFAULTS, raw || {});
       s.achievements = Object.assign({}, raw && raw.achievements);
+      s.hints = Object.assign({}, raw && raw.hints);
       return s;
-    } catch (e) { return Object.assign({}, DEFAULTS, { achievements: {} }); }
+    } catch (e) { return Object.assign({}, DEFAULTS, { achievements: {}, hints: {} }); }
   }
 
   function save(s) {
@@ -105,7 +107,20 @@
     return { save: s, bests, newAchievements };
   }
 
-  const api = { load, save, recordRun, KEY, DEFAULTS, ACHIEVEMENTS };
+  // First-time hints (experience plan item 16). Returns true exactly once per
+  // save per id and records it, so the caller can just write:
+  //     if (Store.firstTime('resist')) banner(...)
+  // A save that cannot be written (privacy mode) simply teaches every run.
+  function firstTime(id) {
+    const s = load();
+    if (s.hints && s.hints[id]) return false;
+    s.hints = s.hints || {};
+    s.hints[id] = Date.now();
+    save(s);
+    return true;
+  }
+
+  const api = { load, save, recordRun, firstTime, KEY, DEFAULTS, ACHIEVEMENTS };
   root.Store = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

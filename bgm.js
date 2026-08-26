@@ -73,7 +73,8 @@
       this.enabled = true;
       try { this.enabled = localStorage.getItem(KEY) !== '0'; } catch (e) {}
       // smoothed musical parameters
-      this.p = { intensity: 0.5, clean: 1, hp: 1, boss: 0, register: 0, surge: 0, phase: 'title' };
+      this.p = { intensity: 0.5, clean: 1, hp: 1, boss: 0, register: 0, surge: 0,
+                 rest: 0, phase: 'title' };
       this._pollT = 0;
       this._nextBeat = 0; this._step = 0;
       this._melDeg = 12;                // melody walk position (near 432 Hz)
@@ -184,6 +185,11 @@
       if (w && w.livingAnchors) p.register = Math.max(0, this._anchorsTotal - w.livingAnchors());
       p.hpT = g.player ? clamp01(g.player.hp / Math.max(1, g.player.maxHp)) : 1;
       p.bossT = g.boss ? 1 : 0;
+      // Rest (experience plan item 17): every anchor is down, so the run's
+      // last stretch is tending, not fighting. The ostinato steps back and the
+      // breath opens — the calmest minute of the run gets to sound like one.
+      p.restT = (p.phase === 'playing' && w && w.livingAnchors && this._anchorsTotal > 0
+                 && w.livingAnchors() === 0) ? 1 : 0;
     }
 
     _smooth(dt) {
@@ -192,6 +198,7 @@
       p.clean     += ((p.cleanT != null ? p.cleanT : 1) - p.clean) * k;
       p.hp        += ((p.hpT != null ? p.hpT : 1) - p.hp) * k;
       p.boss      += ((p.bossT || 0) - p.boss) * k;
+      p.rest      += ((p.restT || 0) - p.rest) * k;
       p.surge      = Math.max(0, p.surge - dt / 6);
     }
 
@@ -222,7 +229,9 @@
       const surge = p.surge;
       const dark = 1 - p.clean;
       // breath cutoff: clean map ≈ 864 Hz open, fully corrupted ≈ 243 Hz muffled
-      const cut = degHz(6) * Math.pow(degHz(15) / degHz(6), p.clean);
+      // rest opens the breath the rest of the way, on top of whatever the map
+      // has earned: with the sources gone the drone stops being muffled
+      const cut = degHz(6) * Math.pow(degHz(15) / degHz(6), clamp01(p.clean + 0.35 * p.rest));
       this.lp.frequency.setTargetAtTime(cut, now, 0.3);
       // gameover: drone falls a sub-octave; victory: it opens up
       const rootF = p.phase === 'gameover' ? ROOT / 2 : ROOT;
@@ -231,7 +240,8 @@
       this.droneFifth.g.gain.setTargetAtTime(p.phase === 'victory' ? 0.07 : 0.035, now, 0.5);
 
       const L = this.lanes;
-      const pulseG = playing ? (0.15 + 0.85 * p.intensity) * (1 - 0.35 * dark) : (p.phase === 'victory' ? 1 : 0);
+      const pulseG = playing ? (0.15 + 0.85 * p.intensity) * (1 - 0.35 * dark) * (1 - 0.8 * p.rest)
+                             : (p.phase === 'victory' ? 1 : 0);
       L.pulse.gain.setTargetAtTime(pulseG, now, tc);
       L.melody.gain.setTargetAtTime((playing || p.phase === 'tree' || p.phase === 'victory') ? 1 : 0, now, tc);
       const dangerG = playing ? clamp01((0.4 - p.hp) / 0.4) * 0.8 + p.boss * 0.6 + dark * dark * 0.3

@@ -34,6 +34,8 @@
   const MAX_COLORS = 16;       // palette slots (spawn colors are a fixed handful)
   const ALPHA_BUCKETS = 6;     // sparks batch per (color, alpha bucket) path
 
+  const CASCADE_WINDOW = 0.4;  // seconds — matches the sfx purify ladder's reset
+  const CASCADE_MAX = 9;       // ladder ceiling, same as sfx's Math.min(deg, 8)
   const GLOW_PX = 32;          // baked glow sprite diameter (scaled per spark)
   const GLOW_SCALE = 2.6;      // glow radius = spark radius * this (~ shadowBlur 8 reach)
 
@@ -95,25 +97,45 @@
       this._muzzle = 0;          // seconds of muzzle flash remaining
       this._ghostAcc = 0;        // dash afterimage spawn accumulator
       this._casingSide = 1;      // alternate shell eject side
+      this._t = 0;               // render clock (seconds), for the cascade window
+      this.purifyStreak = 0;     // consecutive purifies inside CASCADE_WINDOW
+      this._purifyLast = -99;    // render time of the last purify
+      this._view = null;         // {x,y,w,h} camera rect in world px (Shell sets it)
+    }
+
+    // Shell hands us the camera each frame; tile-driven spawns cull against it.
+    // Absent (headless, tests), _inView is permissive and nothing changes.
+    setView(x, y, w, h) {
+      const v = this._view || (this._view = { x: 0, y: 0, w: 0, h: 0 });
+      v.x = x; v.y = y; v.w = w; v.h = h;
+    }
+    _inView(x, y, pad) {
+      const v = this._view;
+      if (!v) return true;
+      pad = pad || 48;
+      return x >= v.x - pad && x <= v.x + v.w + pad && y >= v.y - pad && y <= v.y + v.h + pad;
     }
 
     attach(game) {
       if (!game || !game.on) return this;
       this._game = game;
-      game.on('runStart', () => { this._n = 0; this.banner = null;
+      game.on('runStart', () => { this._n = 0; this.banner = null; this._view = null;
                                   this.vignette = 0; this.minQuality = this.quality;
                                   this.recoil = 0; this.zoomPunch = 0;
-                                  this._muzzle = 0; this._ghostAcc = 0; });
+                                  this._muzzle = 0; this._ghostAcc = 0;
+                                  this.purifyStreak = 0; this._purifyLast = -99; });
       game.on('shotFired', (d) => this._onShot(d));
+      game.on('reaction', (d) => this._onReaction(d));
+      game.on('terraform', (d) => this._onTerraform(d));
       game.on('hit', (d) => this._onHit(d));
       game.on('kill', (d) => this._onKill(d));
       game.on('chaos', (d) => this._onChaos(d));
       game.on('anchorDestroyed', (d) => this._onAnchor(d));
-      game.on('bossSpawn',  (d) => { this.banner = { text: 'GUARDIAN', sub: 'the last anchor wakes its keeper', color: '#ff5a7a', life: 2.8, maxLife: 2.8 };
+      game.on('bossSpawn',  (d) => { this.banner = { text: 'THE KEEPER', sub: 'the last anchor wakes its keeper', color: '#ff5a7a', life: 2.8, maxLife: 2.8 };
                                      this._ring(d.x, d.y, '#ff5a7a', 220, 0.9); this.zoomPunch = Math.min(1, this.zoomPunch + 0.6); });
       game.on('bossWindup', (d) => this._ring(d.x, d.y, '#ff5a5a', 70, 0.45));
       game.on('bossBurst',  (d) => this._ring(d.x, d.y, '#ff9a5a', 60, 0.3));
-      game.on('bossKilled', (d) => { this.banner = { text: 'GUARDIAN FELLED', sub: 'finish the anchor', color: '#ffd27a', life: 2.6, maxLife: 2.6 };
+      game.on('bossKilled', (d) => { this.banner = { text: 'THE KEEPER FALLS', sub: 'finish the anchor', color: '#ffd27a', life: 2.6, maxLife: 2.6 };
                                      this._burst(d.x, d.y, 40, '#ffd27a', 380, 5, 1.0); this._ring(d.x, d.y, '#ffd27a', 160, 0.7);
                                      this.zoomPunch = Math.min(1, this.zoomPunch + 0.8); });
       game.on('seedLand',   (d) => this._burst(d.x, d.y, 7, '#b07ad6', 110, 2.5, 0.5));
@@ -148,6 +170,11 @@
     }
 
     _update(dt) {
+      this._t += dt;
+      // the purify cascade already exists in sound (sfx's rising ladder); this
+      // is the same streak on the render clock so the HUD can show it with the
+      // sound off, and so a muted run still gets the feedback.
+      if (this.purifyStreak && this._t - this._purifyLast > CASCADE_WINDOW) this.purifyStreak = 0;
       // weapon-juice timers
       if (this.recoil > 0)    this.recoil = Math.max(0, this.recoil - dt * 9);
       if (this.zoomPunch > 0) this.zoomPunch = Math.max(0, this.zoomPunch - dt * 3.2);
@@ -254,7 +281,85 @@
     _onHit(d) {
       // impact sparks at the wound; the kill burst covers lethal hits
       if (d.x == null || d.killed) return;
+      if (d.target === 'anchor') {
+        // The purify-first gate made visible (item 15). A shielded anchor
+        // throws a grey puff that goes nowhere; a bare one sheds violet. Same
+        // shot, different ground — which is the rule the whole game rests on.
+        if (d.resisted) { this._burst(d.x, d.y, 5, '#8a8a9a', 55, 2.6, 0.5); return; }
+        const bite = 1 - Math.min(1, d.shield || 0);
+        this._burst(d.x, d.y, 3 + Math.round(bite * 6), '#b07ad6', 110 + bite * 190, 3, 0.4);
+        return;
+      }
       this._burst(d.x, d.y, d.crit ? 6 : 3, '#ffd9a0', 240, 2.2, 0.3);
+    }
+
+    // ---- the world's own chemistry (item 13) ----
+    // Tile coords in, world pixels here: the sim never carries render units.
+    _onReaction(d) {
+      const g = this._game;
+      if (!g || !g.world) return;
+      const [x, y] = g.world.tileToWorld(d.col, d.row);
+      if (!this._inView(x, y)) return;
+      if (d.effect === 'purify') {
+        // water unmaking corruption with no player action — Tao Te Ching 78,
+        // and until now the one thing the game says loudest that you could not see
+        const n = this._spawnBudget(4);
+        for (let i = 0; i < n; i++)
+          this._emit(x + fxr(-14, 14), y + fxr(-14, 14), fxr(-14, 14), fxr(-46, -16),
+                     fxr(0.5, 1.1), 1.1, fxr(1.6, 3), '#7ad6c8', KIND_SPARK, 0, 0);
+        this._ring(x, y, '#7ad6c8', 26, 0.4);
+      } else if (d.effect === 'steam') {
+        const n = this._spawnBudget(5);
+        for (let i = 0; i < n; i++)
+          this._emit(x + fxr(-12, 12), y + fxr(-12, 12), fxr(-20, 20), fxr(-70, -30),
+                     fxr(0.4, 0.9), 0.9, fxr(2.5, 5), '#d8e6ee', KIND_SPARK, 0, 0);
+      } else if (d.effect === 'explosion') {
+        this._burst(x, y, 16, '#ff9a5a', 300, 4, 0.6);
+        this._ring(x, y, '#ff9a5a', 90, 0.45);
+      }
+    }
+
+    // ---- the purify tool gets eyes (item 14) ----
+    _onTerraform(d) {
+      const g = this._game;
+      if (!g || !g.world) return;
+      const [x, y] = g.world.tileToWorld(d.col, d.row);
+      // the streak is counted even off-screen (it is the player's own action),
+      // only the particles are culled
+      if (d.tool === 'purify' || d.tool === 'purgeChain') {
+        // Clamped to the sound ladder's own ceiling (sfx caps the rising
+        // degree at 8). Uncapped it just counted how long the tool was held —
+        // a hold-the-button number, which is the register Phase 2 removed.
+        this.purifyStreak = (this._t - this._purifyLast <= CASCADE_WINDOW)
+                          ? Math.min(this.purifyStreak + 1, CASCADE_MAX) : 1;
+        this._purifyLast = this._t;
+        if (!this._inView(x, y)) return;
+        this._ring(x, y, '#9fe8b0', 30, 0.35);
+        this._burst(x, y, 3, '#9fe8b0', 45, 2.2, 0.5);
+        return;
+      }
+      if (!this._inView(x, y)) return;
+      if (d.tool === 'water') {
+        this._ring(x, y, '#4fd6ff', 30, 0.35);
+      } else if (d.tool === 'lava') {
+        this._burst(x, y, 5, '#ff9a5a', 75, 2.4, 0.4);
+      } else if (d.tool === 'wall') {
+        this._ring(x, y, '#8a8a9a', 22, 0.28);
+      } else if (d.tool === 'corrupt') {
+        this._burst(x, y, 4, '#b07ad6', 60, 2.4, 0.4);
+      } else {
+        this._ring(x, y, '#9ad6b0', 24, 0.3);          // biomass
+      }
+    }
+
+    // Low-priority banner: teaching lines never step on SURGE or THE KEEPER.
+    // Returns false when something louder is already on screen, so the caller
+    // can hold the hint back rather than spend it.
+    softBanner(text, sub, color, life) {
+      if (this.banner && this.banner.life > 0.4) return false;
+      const L = life || 3.2;
+      this.banner = { text, sub, color: color || '#9ad6b0', life: L, maxLife: L };
+      return true;
     }
     _onKill(d) {
       if (d.elite) {
@@ -282,6 +387,11 @@
       this._burst(wx, wy, 30, '#b07ad6', 320, 4, 0.9);
       this._ring(wx, wy, '#b07ad6', 120, 0.6);
       this.zoomPunch = Math.min(1, this.zoomPunch + 0.7);
+      // Item 17's presentation half: with the sources gone the run stops being
+      // a fight. Say it once, quietly — the bgm drops its pulse to match.
+      if (g.world.livingAnchors() === 0)
+        this.banner = { text: 'the sources are gone', sub: 'tend what remains',
+                        color: '#9fe8b0', life: 3.4, maxLife: 3.4 };
     }
     _onDash() {
       const p = this._game && this._game.player;

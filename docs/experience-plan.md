@@ -82,7 +82,9 @@ Four phases. Each is shippable alone, each ends with a verification gate. Kinds:
 
 Gate: `replay.js` golden token byte-identical; 3-min `?bot=1` run with frame-time telemetry p95 < 8 ms, zero governor trips.
 
-### Phase 2 — Make the presentation tell the truth (all P, one pass)
+### Phase 2 — Make the presentation tell the truth (all P, one pass) — **SHIPPED 2026-08-26**
+
+*Verified in a windowed Chrome on `DISPLAY=:1` over HTTP, per-frame CDP trace: defeat vignette ramps 0→1 by t=1.2 s and the card lands at 1.5 s; victory camera eases to the full map by t=2.4 s and the card lands at 3.5 s; motes ~25–31 alive at quality 0.3. `npm test` 15/15, golden token unchanged. Two things found and fixed while verifying: single-particle bursts silently vanish once the frame governor drops quality below 0.5 (`_spawnBudget` rounds n·quality), so the motes emit at a fixed 20 picks/s in pairs; and the local save now commits at the end MOMENT, not when the card appears, because a bot restarts mid-hold and used to skip its save entirely. Still open from the gate: a human watching 3 real end screens. Follow-up not taken: the opt-in run recorder still stops on the terminal step, so a shared video cuts before the new hold.*
 
 6. **Victory holds.** On `victory`, 3.5 s before the overlay: camera eases out to the whole healed map (Shell-owned camera, `index.html:425-431`), soft green motes over grass, the Fibonacci arpeggio rings, *then* the card. The ending revisits the land.
 7. **Defeat falls.** 1.5 s hold, vignette to 1.0, entities frozen, golden-interval descent, then overlay. Summary shows *Anchors 2/4 · survived 2:14 · felled by spitter* from the last `contact`/`playerHit`/`terrainDamage` event.
@@ -94,7 +96,14 @@ Gate: `replay.js` golden token byte-identical; 3-min `?bot=1` run with frame-tim
 
 Gate: golden token unchanged; a human plays 3 runs and the end screens are watched, not skipped.
 
-### Phase 3 — Feedback for the objective (E + P)
+### Phase 3 — Feedback for the objective (E + P) — **SHIPPED 2026-08-26**
+
+*Verified in a windowed Chrome on `DISPLAY=:1` over HTTP, driven by CDP. Golden token byte-identical (`npm test` 15/15) — both sim edits are emit-only. Headless 3-seed probe: every anchor `hit` now carries x/y (99/99, 164/164, 165/165). On-screen probe with a painted water/corruption border: 18 `purify` + 8 `steam` reactions, 34 particles, off-screen ones culled. Anchor sparks differ across the gate at the governor's floor (quality 0.3): resisted → 2 grey, bare → 3 violet. Hints fire once, are not clobbered by a louder banner, and are **not spent** when one blocks them. The coda measured: on the last anchor's death the banner reads, then over 5 s `rest` eases 0 → 0.96, the ostinato lane drops 0.481 → 0.108 and the breath cutoff opens 243 → 370 Hz while the map gets no cleaner (0.571 → 0.568).*
+
+*Changed from the plan as written: the cascade counter is clamped at 9 (the sfx ladder's own ceiling). Uncapped it reached 41 in a bot run — purify's cooldown is 0.2 s and the window is 0.4 s, so holding the tool counts forever, which is exactly the hold-the-button register Phase 2 removed. Reaction/terraform spawns are culled against the camera rect (`vfx.setView`), since the map is far larger than the window and the particle pool is a shared 700.*
+
+*Found while instrumenting, NOT fixed here: **the corruption + lava explosion has never been reachable.** `world.js:_react` sorts the pair as lo=min/hi=max, then tests `lo === TILE.CORRUPTION && hi === TILE.LAVA` — but CORRUPTION is 3 and LAVA is 2, so the guard can never hold. `w._react(LAVA, CORRUPTION, …)` returns null both ways. The whole explosion path downstream (screen shake, 25 area damage, 12 to the player, `_clearRadius`) is dead code, and §2's "passive purification / steam / lava explosion → nothing" was partly measuring a reaction that does not happen. Fixing it changes tile outcomes and damage, so it is an **S** edit: it belongs in Phase 4's batch, logged in TODOS.md. The vfx/sfx branch for `explosion` is in place and starts working the moment the guard is fixed.*
+
 
 13. **Reactions become visible.** Emit `reaction {effect, col, row}` from the effects loop (`sim.js:1123-1142`). vfx: water-dissolve motes for passive purify, steam puff, explosion burst. sfx: soft purify tone. This is Tao Te Ching 78 made watchable.
 14. **Purify tool gets a ripple.** vfx subscribes to `terraform`: tile-sized ripple for purify/water, ember for lava, stone-set for wall. HUD purify-cascade counter mirroring `sfx._purifyDeg` — the streak already exists in sound; give it eyes.

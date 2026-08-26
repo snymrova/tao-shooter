@@ -3,14 +3,14 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Tao Shooter — Hell's Paradise Descent</title>
+<title>Tao Shooter</title>
 <!-- Link previews (WhatsApp / Telegram / X / Discord). og:url + og:image MUST be
      absolute URLs — update both to the deployed origin (GitHub Pages) at launch. -->
 <meta name="description" content="Deterministic top-down terraforming shooter. Same seed, same world — beat my Mastery.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Tao Shooter">
 <meta property="og:title" content="Tao Shooter — same world, same seed, beat my Mastery">
-<meta property="og:description" content="Purify the anchors, tame the terrain, survive the Guardian. Every challenge link replays the exact same world.">
+<meta property="og:description" content="Purify the anchors, tame the terrain, survive the Keeper. Every challenge link replays the exact same world.">
 <meta property="og:url" content="https://snymrova.github.io/tao-shooter/">
 <meta property="og:image" content="https://snymrova.github.io/tao-shooter/assets/og.png">
 <meta property="og:image:width" content="1200">
@@ -65,7 +65,8 @@
     background: radial-gradient(ellipse at center, rgba(10,10,15,0.55), rgba(10,10,15,0.92));
     backdrop-filter: blur(2px);
   }
-  .screen.active { display: flex; }
+  .screen.active { display: flex; animation: screen-in 0.7s ease-out; }
+  @keyframes screen-in { from { opacity: 0; } to { opacity: 1; } }
   .screen { overflow-y: auto; overscroll-behavior: contain; }
   .screen h1 {
     font-size: clamp(28px, 5vw, 52px); letter-spacing: 6px; text-transform: uppercase;
@@ -126,6 +127,11 @@
   .hud-left { display: flex; flex-direction: column; gap: 8px; }
   .hpbar-wrap { width: 220px; height: 16px; background: #1c1a22; border: 1px solid #36323c; border-radius: 8px; overflow: hidden; }
   .hpbar { height: 100%; width: 100%; background: linear-gradient(90deg, #c0392b, #e07a5f); transition: width 0.12s; }
+  /* below 30% (the Director's GRACE_HP) the bar goes danger-hued and breathes
+     on the same period as the bgm breath LFO (one breath = 4/IPHI ≈ 6.47 s) */
+  .hpbar.danger { background: linear-gradient(90deg, #ff3b5c, #ff8a7a); animation: hp-breath 6.47s ease-in-out infinite; }
+  @keyframes hp-breath { 0%, 100% { filter: brightness(0.85); } 50% { filter: brightness(1.35); } }
+  .endline { margin-top: 10px; font-size: 13px; font-style: italic; color: var(--ink-dim); letter-spacing: 0.5px; }
   .hud-label { color: var(--ink-dim); font-size: 11px; text-transform: uppercase; letter-spacing: 2px; }
   .hud-right { text-align: right; display: flex; flex-direction: column; gap: 6px; }
   .tao-count { color: var(--yang); font-size: 20px; font-weight: 700; }
@@ -139,6 +145,9 @@
     transition: transform 0.08s;
   }
   .combo-tag.hot { background: rgba(255,90,90,0.20); color: #ff5a5a; border-color: rgba(255,90,90,0.6); }
+  /* the purify cascade already existed in sound (sfx's rising ladder); this is
+     the same streak with eyes, in the purify green rather than the combo pink */
+  .combo-tag.cascade { background: rgba(159,232,176,0.14); color: #9fe8b0; border-color: rgba(159,232,176,0.45); }
 
   /* ---- Skill tree ---- */
   #treeScreen .tree-head { margin-bottom: clamp(6px, 2vh, 18px); }
@@ -235,6 +244,7 @@
         <div class="dash-pill dash-ready" id="dashPill">Dash Ready</div>
         <div class="dash-pill" id="hudWeapon" style="display:inline-block;">☯ Tao Bolt <kbd style="opacity:0.6;">Q</kbd></div>
         <div class="combo-tag" id="hudCombo">Combo 0</div>
+        <div class="combo-tag cascade" id="hudCascade">Cascade 0</div>
         <!-- Resources -->
         <div class="resources" id="hudResources">
           <span class="res water">💧 <b id="resWater">100</b></span>
@@ -244,8 +254,8 @@
       </div>
       <div class="hud-right">
         <div>
-          <div class="hud-label">Territory Clean</div>
-          <div id="hudClean" style="font-size:20px;font-weight:700;color:#5fce7a;">0%</div>
+          <div class="hud-label">Territory</div>
+          <div id="hudClean" style="font-size:20px;font-weight:700;color:#8a8a96;">0% <span style="font-size:12px;font-weight:400;color:var(--ink-dim);">/ 70%</span></div>
         </div>
         <div>
           <div class="hud-label">Corruption</div>
@@ -254,10 +264,6 @@
         <div>
           <div class="hud-label">Essence</div>
           <div class="tao-count" id="hudTao">0</div>
-        </div>
-        <div>
-          <div class="hud-label">AMP</div>
-          <div id="hudApm" style="font-size:18px;font-weight:700;color:var(--yin);">0</div>
         </div>
         <div>
           <div class="hud-label">Anchors</div>
@@ -319,6 +325,7 @@
     <div class="subtitle" id="goSubtitle">The island claims another</div>
     <div class="stat-line">Territory secured <b id="goClean">0</b>% · Essence harvested <b id="goTao">0</b></div>
     <div class="summary" id="goSummary"></div>
+    <div class="endline" id="goLine"></div>
     <div class="ach" id="goAch"></div>
     <div class="share" id="goShare"></div>
     <button class="btn" id="retryBtn">Restart</button>
@@ -327,9 +334,10 @@
   <!-- Victory -->
   <div class="screen" id="victoryScreen">
     <h1>Balance Restored</h1>
-    <div class="subtitle">The land is cleansed</div>
+    <div class="subtitle">Seventy parts in a hundred — enough</div>
     <div class="stat-line">Territory secured <b id="vicPct">0</b>% · Essence harvested <b id="vicTao">0</b></div>
     <div class="summary" id="vicSummary"></div>
+    <div class="endline" id="vicLine"></div>
     <div class="ach" id="vicAch"></div>
     <div class="share" id="vicShare"></div>
     <button class="btn" id="winBtn">Play Again</button>
@@ -383,6 +391,23 @@
 const DT = 1 / 60;          // fixed simulation timestep (s)
 const MAX_STEPS = 5;        // spiral-of-death guard: cap catch-up steps per frame
 const MAX_FRAME = 0.25;     // clamp huge real gaps (tab backgrounded) before accumulating
+const VICTORY_HOLD_S = 3.5; // the healed map, before the card
+const DEFEAT_HOLD_S  = 1.5; // the frozen field, before the card
+// who "felled" the player, by enemy type / shot source — for the defeat line
+const FELLED_BY = {
+  triangle: 'a darter', square: 'a bruiser', hexagon: 'an archer', spitter: 'a spitter',
+  splitter: 'a splitter', shard: 'a shard', warden: 'a warden', guardian: 'the Keeper', boss: 'the Keeper',
+};
+// One line at the end, chosen by the run's seed. Small type, never on the
+// title — restraint is the feature.
+const END_LINES = [
+  'Water is soft, and wears the stone.',
+  'The soft overcomes the hard.',
+  'Muddy water, left still, grows clear.',
+  'To hold, first let go.',
+  'Nothing is done, and nothing is left undone.',
+  'The way is gained by daily loss.',
+];
 
 class Shell {
   constructor(game) {
@@ -407,6 +432,42 @@ class Shell {
     this.bindInput();
     this.bindUI();
     this.updateTitleBests(game);
+    // End-of-run hold (presentation only — the sim is already in its terminal
+    // state; we just delay the card): {kind, t, dur, done}. Cancelled the moment
+    // a new run starts (the bot restarts instantly; a human sees the moment).
+    this._ending = null;
+    this._lastHurt = null;               // {by} — who last hurt the player, for the defeat line
+    if (game.on) {
+      game.on('runStart', () => { this._ending = null; this._lastHurt = null; });
+      game.on('contact',       (d) => { this._lastHurt = { by: FELLED_BY[d.etype] || 'the blight' }; });
+      game.on('playerHit',     (d) => { this._lastHurt = { by: FELLED_BY[d.src] || (d.src === 'seed' ? 'a corruption seed' : 'a stray bolt') }; });
+      game.on('terrainDamage', () => {
+        const TILE = window.TILE, w = game.world, p = game.player, ts = window.TILE_SIZE || 48;
+        const t = (TILE && w) ? w.getTile(Math.floor(p.x / ts), Math.floor(p.y / ts)) : -1;
+        this._lastHurt = { by: TILE && t === TILE.LAVA ? 'the lava' : 'the blight underfoot' };
+      });
+      // First-time hints (item 16). The two rules the game will not otherwise
+      // teach — shots bounce off corrupted ground, and water alone undoes
+      // corruption — plus the one tool that costs blood.
+      game.on('hit', (d) => {
+        if (d.target === 'anchor' && d.resisted)
+          this._hint('resist', 'RESIST', 'purify the ground first — a shielded anchor shrugs off shots');
+      });
+      game.on('reaction', (d) => {
+        if (d.effect === 'purify')
+          this._hint('reaction', 'water unmakes it', 'corruption touching water turns back to grass on its own');
+      });
+    }
+  }
+
+  // Show a teaching line once per save. The firstTime flag is only spent when
+  // the banner is actually free, so a hint lost under a SURGE waits for the
+  // next occasion instead of being silently used up. Never during a bot run.
+  _hint(id, text, sub) {
+    if (this.game.controller) return;                       // bot: nobody to teach
+    if (!this.vfx || (this.vfx.banner && this.vfx.banner.life > 0.4)) return;
+    if (!window.Store || !window.Store.firstTime(id)) return;
+    this.vfx.softBanner(text, sub, '#9ad6b0', 3.6);
   }
 
   resize() {
@@ -482,6 +543,7 @@ class Shell {
     // vfx advances on RENDER time (rAF delta), and the same delta feeds the
     // frame-time governor + telemetry render stats — the guard for step 4.
     if (this.vfx) this.vfx.tick(frame);
+    this._tickEnding(frame);
     if (this.bgm) this.bgm.tick(frame);
     if (window.Telemetry && window.Telemetry.renderFrame)
       window.Telemetry.renderFrame(frame * 1000, this.vfx ? this.vfx.quality : 1);
@@ -500,28 +562,91 @@ class Shell {
     document.getElementById('toolbar').style.display = playing ? 'flex' : 'none';
   }
 
+  // Victory holds: 3.5 s of the whole healed map (camera eases out, green
+  // motes over the grass, the arpeggio rings) before the card. The ending
+  // revisits the land the run was about.
   presentVictory(game) {
-    document.getElementById('vicTao').textContent = game.player.tao;
-    document.getElementById('vicPct').textContent = Math.round(game.cleanPercent * 100);
-    this.showSummary(game, 'vic');
-    this.showScreen('victoryScreen');
+    this._beginEnding('victory', VICTORY_HOLD_S, () => {
+      document.getElementById('vicTao').textContent = game.player.tao;
+      document.getElementById('vicPct').textContent = Math.round(game.cleanPercent * 100);
+      this.showSummary(game, 'vic');
+      this.showScreen('victoryScreen');
+    });
   }
 
+  // Defeat falls: 1.5 s hold with the field frozen and the vignette closing
+  // to full before the card, which then says what actually happened.
   presentGameOver(game) {
     const corruptionEnd = game.resources && game.resources.corruptionPct >= 95;
-    const titleEl = document.getElementById('goTitle');
-    const subEl = document.getElementById('goSubtitle');
-    if (corruptionEnd) {
-      if (titleEl) titleEl.textContent = 'Consumed';
-      if (subEl) subEl.textContent = 'The darkness claims everything';
-    } else {
-      if (titleEl) titleEl.textContent = 'Fallen';
-      if (subEl) subEl.textContent = 'The island claims another';
+    const felledBy = this._lastHurt ? this._lastHurt.by : 'the blight';
+    const living = game.world ? game.world.livingAnchors() : 0;
+    const total = game.world ? game.world.anchors.length : 0;
+    const secs = Math.max(0, Math.round(game.clock || 0));
+    const survived = Math.floor(secs / 60) + ':' + String(secs % 60).padStart(2, '0');
+    const line = 'Anchors ' + (total - living) + '/' + total + ' · survived ' + survived +
+                 (corruptionEnd ? ' · the blight consumed everything' : ' · felled by ' + felledBy);
+    this._beginEnding('gameover', DEFEAT_HOLD_S, () => {
+      const titleEl = document.getElementById('goTitle');
+      const subEl = document.getElementById('goSubtitle');
+      if (titleEl) titleEl.textContent = corruptionEnd ? 'Consumed' : 'Fallen';
+      if (subEl) subEl.textContent = line;
+      document.getElementById('goClean').textContent = Math.round(game.cleanPercent * 100);
+      document.getElementById('goTao').textContent = game.player.tao;
+      this.showSummary(game, 'go');
+      this.showScreen('gameoverScreen');
+    });
+  }
+
+  // Pull the finished telemetry run and commit it to the local save. Called
+  // the moment the run ends — the end card may be seconds away, or (bot) never
+  // arrive at all, and neither should cost the player their bests.
+  _recordRun(game) {
+    const T = window.Telemetry;
+    const run = (T && T.runs && T.runs.length) ? T.runs[T.runs.length - 1] : null;
+    if (!run) { this._record = null; return null; }
+    run.bestCombo = game.bestCombo;
+    const res = window.Store ? window.Store.recordRun(run) : null;
+    if (res) game.store = res.save;
+    this._record = { run, res };
+    return this._record;
+  }
+
+  _beginEnding(kind, dur, done) {
+    this._recordRun(this.game);
+    // headless-ish shells (no rAF yet) or an explicit skip: show the card now
+    if (!this._run || dur <= 0) { done(); return; }
+    this.showScreen(null);
+    this._ending = { kind, t: 0, dur, done };
+    if (this.vfx) this.vfx.banner = null;
+  }
+
+  _tickEnding(frame) {
+    const end = this._ending;
+    if (!end) return;
+    const game = this.game;
+    if (game.state !== end.kind) { this._ending = null; return; }   // run restarted under us
+    end.t += frame;
+    if (end.kind === 'victory') {
+      // Soft green motes rising off the healed grass, scattered over the whole
+      // map at a fixed ~20 picks/second (frame-rate independent). Each pick asks
+      // for TWO particles, not one: vfx._spawnBudget rounds n*quality, so a
+      // single-particle burst silently becomes zero the moment the frame-time
+      // governor drops quality below 0.5.
+      const w = game.world, TILE = window.TILE, ts = window.TILE_SIZE || 48;
+      if (this.vfx && w && TILE) {
+        end.moteAcc = (end.moteAcc || 0) + frame * 20;
+        while (end.moteAcc >= 1) {
+          end.moteAcc -= 1;
+          const c = Math.floor(window.fxrand(0, w.cols)), r = Math.floor(window.fxrand(0, w.rows));
+          if (w.getTile(c, r) === TILE.GRASS)
+            this.vfx._burst((c + 0.5) * ts, (r + 0.5) * ts, 2, '#9fe8b0', 20, 3, 1.8);
+        }
+      }
+    } else if (this.vfx) {
+      // vignette closes to full over the hold; the decay in vfx.tick is overridden
+      this.vfx.vignette = Math.min(1, end.t / (end.dur * 0.8));
     }
-    document.getElementById('goClean').textContent = Math.round(game.cleanPercent * 100);
-    document.getElementById('goTao').textContent = game.player.tao;
-    this.showSummary(game, 'go');
-    this.showScreen('gameoverScreen');
+    if (end.t >= end.dur) { this._ending = null; end.done(); }
   }
 
   // deny-flash when a node can't be afforded (core delegates this here)
@@ -534,13 +659,12 @@ class Shell {
   showSummary(game, prefix) {
     const sumEl = document.getElementById(prefix + 'Summary');
     const achEl = document.getElementById(prefix + 'Ach');
-    const T = window.Telemetry;
-    const run = (T && T.runs && T.runs.length) ? T.runs[T.runs.length - 1] : null;
-    if (!run) { if (sumEl) sumEl.innerHTML = ''; if (achEl) achEl.innerHTML = ''; return; }
-
-    run.bestCombo = game.bestCombo;
-    let res = null;
-    if (window.Store) { res = window.Store.recordRun(run); game.store = res.save; }
+    // The run was already recorded at the end moment (_recordRun); recording
+    // again here would double-count it in the save.
+    const rec = this._record || this._recordRun(game);
+    this._record = null;
+    if (!rec) { if (sumEl) sumEl.innerHTML = ''; if (achEl) achEl.innerHTML = ''; return; }
+    const run = rec.run, res = rec.res;
     const prevBest = res ? res.save.lastMastery : 0;
     const delta = (run.mastery || 0) - prevBest;
     const acc = Math.round((run.accuracy || 0) * 100);
@@ -569,6 +693,8 @@ class Shell {
         : '';
     }
     if (this.share) this.share.renderEnd(document.getElementById(prefix + 'Share'), game, run);
+    const lineEl = document.getElementById(prefix + 'Line');
+    if (lineEl) lineEl.textContent = END_LINES[((game._seed >>> 0) || 0) % END_LINES.length];
     this.updateTitleBests(game);
   }
 
@@ -626,9 +752,18 @@ class Shell {
     const p = game.player;
     document.getElementById('hpbar').style.width = (p.hp / p.maxHp * 100) + '%';
     document.getElementById('hudTao').textContent = p.tao;
-    document.getElementById('hudClean').textContent = Math.round(game.cleanPercent * 100) + '%';
+    // Territory reads against its target and warms as it approaches: the
+    // number is the objective, so it is the one that gets to change colour.
+    const cleanPct = Math.round(game.cleanPercent * 100);
+    const cleanEl = document.getElementById('hudClean');
+    const warm = clamp((game.cleanPercent - 0.30) / (WIN_THRESHOLD - 0.30), 0, 1);
+    const warmHex = (a, b) => Math.round(a + (b - a) * warm);
+    cleanEl.style.color = 'rgb(' + warmHex(138, 95) + ',' + warmHex(138, 206) + ',' + warmHex(150, 122) + ')';
+    cleanEl.firstChild.nodeValue = cleanPct + '% ';
     document.getElementById('hudCorrupt').textContent = Math.round(game.resources.corruptionPct) + '%';
-    if (game.amp) document.getElementById('hudApm').textContent = Math.round(game.amp.eAPM);
+    // Low HP has a face: below the Director's grace line the bar takes the
+    // danger hue and breathes on the bgm drone's period.
+    document.getElementById('hpbar').classList.toggle('danger', p.hp / p.maxHp < 0.30);
     // anchor count
     const livingAnchors = game.world ? game.world.livingAnchors() : 0;
     const totalAnchors = game.world ? game.world.anchors.length : 0;
@@ -646,6 +781,16 @@ class Shell {
       combo.className = 'combo-tag' + (game.combo >= 8 ? ' hot' : '');
     } else {
       combo.style.display = 'none';
+    }
+
+    // purify cascade — vfx owns the streak (render clock, so it survives mute)
+    const casc = document.getElementById('hudCascade');
+    const streak = this.vfx ? this.vfx.purifyStreak : 0;
+    if (streak >= 2) {
+      casc.style.display = 'inline-block';
+      casc.textContent = 'Cascade ' + streak;
+    } else {
+      casc.style.display = 'none';
     }
 
     // tool bar selection + cooldown overlays
@@ -691,6 +836,10 @@ class Shell {
     const ww = window.WORLD_W || VIEW_W;
     const wh = window.WORLD_H || VIEW_H;
     this.updateCamera(game);
+    // Hand vfx the camera rect so tile-driven spawns (reactions, terraform
+    // ripples) can skip anything off-screen — the map is much bigger than the
+    // window and the particle pool is a shared 700.
+    if (this.vfx) this.vfx.setView(this.camX, this.camY, this.viewW, this.viewH);
 
     let ox = 0, oy = 0;
     if (game.shake > 0) { ox = window.fxrand(-game.shake, game.shake); oy = window.fxrand(-game.shake, game.shake); }
@@ -705,8 +854,24 @@ class Shell {
       ctx.scale(z, z);
       ctx.translate(-this.viewW / 2, -this.viewH / 2);
     }
-    // camera transform: offset by camera position (negated) plus screen shake
-    ctx.translate(ox - this.camX, oy - this.camY);
+    // camera transform: offset by camera position (negated) plus screen shake.
+    // During the victory hold the camera eases out to frame the whole map.
+    const end = this._ending;
+    this._endZoom = 0;
+    if (end && end.kind === 'victory') {
+      const u = Math.min(1, end.t / (end.dur * 0.7));
+      const e = u * u * (3 - 2 * u);                        // smoothstep
+      const fit = Math.min(this.viewW / ww, this.viewH / wh) * 0.94;
+      const z = 1 + (fit - 1) * e;
+      const cx = (this.camX + this.viewW / 2) + (ww / 2 - (this.camX + this.viewW / 2)) * e;
+      const cy = (this.camY + this.viewH / 2) + (wh / 2 - (this.camY + this.viewH / 2)) * e;
+      ctx.translate(this.viewW / 2 + ox, this.viewH / 2 + oy);
+      ctx.scale(z, z);
+      ctx.translate(-cx, -cy);
+      this._endZoom = e;
+    } else {
+      ctx.translate(ox - this.camX, oy - this.camY);
+    }
 
     // world background
     ctx.fillStyle = '#0c0c12';
@@ -720,12 +885,15 @@ class Shell {
     if (this.camY < 0) ctx.fillRect(this.camX - 4, this.camY - 4, this.viewW + 8, -this.camY + 4);
 
     // entities
-    if (game.state === 'playing' || game.state === 'tree' || game.state === 'gameover') {
+    // The field stays on screen through an end hold (frozen — the sim has
+    // already stopped stepping), so neither ending pops the world away.
+    if (game.state === 'playing' || game.state === 'tree' || game.state === 'gameover' ||
+        (game.state === 'victory' && end)) {
       for (const f of game.floats) this.drawFloat(ctx, f);
       for (const s of game.shots) s.draw(ctx);
       for (const s of game.enemyShots) s.draw(ctx);
       for (const e of game.enemies) this.drawEnemy(ctx, e, game);
-      if (game.state === 'playing') this.drawPlayer(ctx, game);
+      if (game.state === 'playing' || end) this.drawPlayer(ctx, game);
     }
 
     if (this.vfx) this.vfx.drawWorld(ctx);
@@ -784,10 +952,11 @@ class Shell {
     const tc = this._syncTerrainLayer(game);
     if (!tc) return;
     const ts = window.TILE_SIZE || 48;
-    const c0 = Math.max(0, Math.floor(this.camX / ts));
-    const r0 = Math.max(0, Math.floor(this.camY / ts));
-    const c1 = Math.min(game.world.cols, Math.ceil((this.camX + this.viewW) / ts));
-    const r1 = Math.min(game.world.rows, Math.ceil((this.camY + this.viewH) / ts));
+    const all = this._endZoom > 0;       // victory hold: the whole map is on screen
+    const c0 = all ? 0 : Math.max(0, Math.floor(this.camX / ts));
+    const r0 = all ? 0 : Math.max(0, Math.floor(this.camY / ts));
+    const c1 = all ? game.world.cols : Math.min(game.world.cols, Math.ceil((this.camX + this.viewW) / ts));
+    const r1 = all ? game.world.rows : Math.min(game.world.rows, Math.ceil((this.camY + this.viewH) / ts));
     if (c1 <= c0 || r1 <= r0) return;
     ctx.save();
     ctx.imageSmoothingEnabled = false;   // nearest-neighbor: hard tile edges
@@ -907,7 +1076,7 @@ class Shell {
     const x = (this.viewW - w) / 2, y = 22;
     ctx.save();
     ctx.font = '700 13px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
-    ctx.fillStyle = '#ff5a7a'; ctx.fillText('GUARDIAN', this.viewW / 2, y - 3);
+    ctx.fillStyle = '#ff5a7a'; ctx.fillText('THE KEEPER', this.viewW / 2, y - 3);
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
     ctx.fillStyle = '#5a1f2a'; ctx.fillRect(x, y, w, h);
     ctx.fillStyle = '#ff5a7a'; ctx.fillRect(x, y, w * Math.max(0, b.hp / b.maxHp), h);
@@ -1064,6 +1233,10 @@ class Shell {
     const next = (slot === game.toolSlot) ? -1 : slot;
     game.input.toolSlot = next;
     game.toolSlot = next;
+    const tool = next >= 0 && window.TOOLS ? window.TOOLS[next] : null;
+    if (tool && tool.id === 'corrupt')
+      this._hint('corrupt', 'corruption costs blood',
+                 'each tile spends 2 HP, and it spreads into the grass around it');
   }
 
   // ---- input ----

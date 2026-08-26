@@ -2,6 +2,32 @@
 
 ## Deferred Items
 
+### Corruption + lava explosion is unreachable — OPEN, for the Phase 4 sim batch (S)
+- **Found:** 2026-08-26, while instrumenting the `reaction` emit (experience plan
+  item 13). A 3-seed headless probe and a live browser probe both reported
+  `explosion: 0` no matter what was painted next to what.
+- **Cause:** `world.js` `_react` canonicalises the pair as `lo = min(a,b)`,
+  `hi = max(a,b)`, then tests `lo === TILE.CORRUPTION && hi === TILE.LAVA`.
+  CORRUPTION is 3 and LAVA is 2, so that guard can never be true. Proven
+  directly: `w._react(LAVA, CORRUPTION, …)` and `w._react(CORRUPTION, LAVA, …)`
+  both return null, while water+lava → steam and water+corruption → purify work.
+  The two neighbouring cases have the pair in ascending order by luck.
+- **Blast radius:** everything downstream is dead code — the `explosion: true`
+  branch in the apply loop (`_clearRadius` on both tiles) and, in `sim.js`, the
+  screen shake, 25 damage to enemies within 80 px and 12 to the player. Lava has
+  therefore never been an offensive answer to corruption, only a hazard.
+- **Fix:** swap the guard to `lo === TILE.LAVA && hi === TILE.CORRUPTION`.
+  One line, but it changes tile outcomes AND damage, so it is a sim edit:
+  SIM_VERSION bump + a paired 20-seed batch. Fold it into the Phase 4 batch
+  (spawn floor, corruption-born spawns, Keeper enrage, build identity) so one
+  bump covers them all — and expect it to make lava genuinely useful, which the
+  Director's difficulty curve has never been tuned against.
+- **Already in place:** vfx draws an orange burst + ring and the plan's copy
+  treats the reaction as real; both start working the moment the guard is fixed.
+  The first-time corrupt-tool hint was reworded away from "it burns where it
+  meets lava" because that is currently false.
+
+
 ### ~~Anchor balance: the game is rushable~~ — RESOLVED 2026-08-23 (shield v7)
 - **Fix (see balance-log.md for the batch trail):**
   - Purify-first shield gating in `world.js` `CorruptionAnchor`: damage reduced

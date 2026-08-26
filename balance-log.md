@@ -1746,3 +1746,53 @@ income-neutral payout to break shields inside 300s. Seed 9 is accepted variance.
 | 19 | death | 55.0 | 85.1 | 4/5 |
 | 20 | timeout | 299.7 | 76.5 | 1/3 |
 
+
+## Mastery reweight 2026-08-26 — experience plan Phase 2 item 10 (shared numbers only; SIM UNCHANGED)
+
+Weights: apm 0.18→0.08, kpm 0.15→0.10, new grace 0.15 (0.5·purified-tiles/min ÷ 300 + 0.5·(1 − damageTaken ÷ 200)).
+acc 0.22, surv 0.20, div 0.10, territory 0.15 unchanged. Bands from this 30-run probe: purified/min 190–530, damageTaken 0–240.
+Sim untouched — golden token unchanged, `npm test` 15/15. This moves the SCORE, not the game.
+
+`probe: runs=10/skill seed=1..10 cap=300s terraform=true skills=1,0.6,0.3`
+
+| skill | mastery before | after | Δ | after range | mean grace |
+|---|---|---|---|---|---|
+| 1 | 90.3 | 90.7 | 0.4 | 78–97 | 0.9 |
+| 0.6 | 82.9 | 79.2 | -3.7 | 73–95 | 0.7 |
+| 0.3 | 77.1 | 71.3 | -5.8 | 54–87 | 0.5 |
+
+Spread across all 30 runs widens 62–96 → 54–97: activity and body count no longer flatten the top, and the skill tiers separate
+(1 → 90.7, 0.6 → 79.2, 0.3 → 71.3, previously 90.3 / 82.9 / 77.1).
+
+| skill | seed | outcome | t (s) | purified | dmg taken | grace | mastery |
+|---|---|---|---|---|---|---|---|
+| 1 | 1 | victory | 85.6 | 680 | 34 | 0.915 | 96 |
+| 1 | 2 | victory | 113.3 | 725 | 10 | 0.975 | 97 |
+| 1 | 3 | victory | 134.7 | 796 | 66 | 0.835 | 82 |
+| 1 | 4 | victory | 248.3 | 1388 | 140.3 | 0.649 | 78 |
+| 1 | 5 | victory | 72 | 440 | 0 | 1 | 91 |
+| 1 | 6 | victory | 63.5 | 269 | 0 | 0.924 | 95 |
+| 1 | 7 | victory | 100.5 | 826 | 30 | 0.925 | 88 |
+| 1 | 8 | victory | 106.7 | 673 | 25 | 0.938 | 89 |
+| 1 | 9 | victory | 93.9 | 737 | 12 | 0.97 | 94 |
+| 1 | 10 | victory | 63.2 | 561 | 0 | 1 | 97 |
+| 0.6 | 1 | victory | 174.4 | 688 | 110 | 0.619 | 79 |
+| 0.6 | 2 | victory | 208.5 | 939 | 103.5 | 0.692 | 76 |
+| 0.6 | 3 | timeout | 299.8 | 1192 | 136.4 | 0.557 | 73 |
+| 0.6 | 4 | timeout | 299.6 | 1441 | 140 | 0.631 | 76 |
+| 0.6 | 5 | victory | 91.2 | 513 | 30.3 | 0.924 | 91 |
+| 0.6 | 6 | victory | 171.5 | 644 | 156.4 | 0.485 | 74 |
+| 0.6 | 7 | victory | 240.8 | 1164 | 186 | 0.518 | 73 |
+| 0.6 | 8 | victory | 196.5 | 881 | 151.3 | 0.57 | 74 |
+| 0.6 | 9 | victory | 95.2 | 705 | 15.5 | 0.961 | 95 |
+| 0.6 | 10 | victory | 236.3 | 901 | 77 | 0.689 | 81 |
+| 0.3 | 1 | victory | 127.7 | 883 | 98 | 0.755 | 87 |
+| 0.3 | 2 | timeout | 299.7 | 1281 | 218 | 0.427 | 75 |
+| 0.3 | 3 | gameover | 127 | 514 | 225 | 0.405 | 64 |
+| 0.3 | 4 | timeout | 299.7 | 984 | 208 | 0.328 | 64 |
+| 0.3 | 5 | victory | 135.2 | 529 | 95.9 | 0.652 | 79 |
+| 0.3 | 6 | victory | 224 | 700 | 222 | 0.313 | 72 |
+| 0.3 | 7 | victory | 243.5 | 1072 | 236.5 | 0.44 | 68 |
+| 0.3 | 8 | gameover | 42.8 | 78 | 142 | 0.327 | 54 |
+| 0.3 | 9 | victory | 159.2 | 859 | 151.2 | 0.622 | 80 |
+| 0.3 | 10 | gameover | 61.7 | 300 | 124 | 0.676 | 70 |

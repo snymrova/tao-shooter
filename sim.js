@@ -147,7 +147,7 @@ const SKILL_DEFS = [
     baseCost:14, costStep:10, max:6 },
   { id:'tan',   glyph:'⚕', name:'Tan Fragment', desc:'Lifesteal: +4 HP per kill', cat:'sustain',
     baseCost:22, costStep:18, max:4 },
-  { id:'step',  glyph:'⚡', name:'Shinobi Step', desc:'-12% dash cooldown', cat:'mobility',
+  { id:'step',  glyph:'⚡', name:'Still Step', desc:'-12% dash cooldown', cat:'mobility',
     baseCost:18, costStep:14, max:4 },
   // Zone-control skills (Phase 1 expansion)
   { id:'fortify', glyph:'🧱', name:'Fortify', desc:'Barrier cost -20%', cat:'sustain',
@@ -1138,6 +1138,15 @@ class Game {
           if (r.effect === 'steam') {
             this.shake = Math.max(this.shake, 4);
           }
+          // Emit-only (experience plan item 13). The reactions the world runs
+          // by itself — water unmaking corruption, steam off lava, the blast —
+          // had no channel at all: the tile repainted and that was the whole
+          // feedback. vfx/sfx subscribe; nothing here reads a listener back and
+          // no RNG is drawn, so replay tokens are unchanged. corruptSpread is
+          // deliberately excluded: it fires in bulk (MAX_SPREADS a sweep) and
+          // the map already shows it spreading.
+          if (r.effect !== 'corruptSpread')
+            this.emit('reaction', { effect: r.effect, col: r.colA, row: r.rowA });
         }
       }
     }
@@ -1301,8 +1310,11 @@ class Game {
               ax, ay - 18,
               resisted ? 'RESIST' : Math.round(dealt),
               resisted ? '#8a8a9a' : '#b07ad6'));
+            // x/y are emit-only (item 15): without them vfx bailed out of every
+            // anchor hit, so the purify-first gate was audible and never visible.
             this.emit('hit', { dmg: dealt, target: 'anchor', tier: anchor.tier,
-                               shield: anchor.shield, killed: anchor.dead, weapon: s.wep });
+                               shield: anchor.shield, killed: anchor.dead, weapon: s.wep,
+                               x: ax, y: ay, resisted });
             if (anchor.dead) {
               // clear corruption in radius around destroyed anchor. tier+4 (was
               // +2): with shield gating, each kill must claw back real map
@@ -1391,7 +1403,7 @@ class Game {
     else this._multiKill = 1;
     this._lastKillClock = this.clock;
     if (this._multiKill >= 2) {
-      const tag = this._multiKill >= 4 ? 'SLAUGHTER!' : this._multiKill === 3 ? 'TRIPLE!' : 'DOUBLE!';
+      const tag = this._multiKill >= 4 ? 'FLOW' : this._multiKill === 3 ? 'TRIPLE!' : 'DOUBLE!';
       this.floats.add(new FloatText(e.x, e.y - 18, tag, '#ff8fb0'));
     }
 
@@ -1414,7 +1426,7 @@ class Game {
       this.boss = null;
       const bounty = 60;
       p.tao += bounty;
-      this.floats.add(new FloatText(e.x, e.y - 30, 'GUARDIAN FELLED  +' + bounty + ' ☯', '#ffd27a'));
+      this.floats.add(new FloatText(e.x, e.y - 30, 'THE KEEPER FALLS  +' + bounty + ' ☯', '#ffd27a'));
       this.shake = Math.max(this.shake, 14);
       this.emit('bossKilled', { x: e.x, y: e.y, bounty });
     }

@@ -137,18 +137,32 @@
   //     across the 0.45 band (multi-pellet fan still counts every pellet).
   //   - eAPM: unchanged, still a human-scale target (bot ~900 pins it at 1.0
   //     by design).
-  const W = { acc: 0.22, surv: 0.20, apm: 0.18, kpm: 0.15, div: 0.10, territory: 0.15 };
+  //
+  // Reweighted 2026-08-26 (experience plan Phase 2): the game's objective is
+  // purify-first restraint, and the score should say so. Activity (apm) and
+  // body count (kpm) drop from 0.33 of the score to 0.18; the freed 0.15 goes
+  // to `grace` — how much ground the run healed per minute, and how little it
+  // bled doing it. Bands from a 30-run headless probe (skills 1/0.6/0.3):
+  // purified tiles/min 190-530 (300 = full), damageTaken 0-240 (200 = none).
+  const W = { acc: 0.22, surv: 0.20, apm: 0.08, kpm: 0.10, grace: 0.15, div: 0.10, territory: 0.15 };
+  function grace(s) {
+    const perMin = (s.durationSec || 0) > 0 ? (s.purifiedTiles || 0) / ((s.durationSec) / 60) : 0;
+    const healed = clamp01(perMin / 300);
+    const unbled = clamp01(1 - (s.damageTaken || 0) / 200);
+    return 0.5 * healed + 0.5 * unbled;
+  }
   function mastery(s) {
     const n = {
       acc:       clamp01((s.accuracy || 0) / 0.45),           // 45% connect rate = full marks
       surv:      clamp01(((s.survival || 0) - 0.85) / 0.13),  // 85%->98% danger-free
       apm:       clamp01((s.eAPMpeak || 0) / 180),            // 180 eAPM = full marks
       kpm:       clamp01((s.killsPerMin || 0) / 30),          // 30 kills/min = full marks
+      grace:     s.grace != null ? clamp01(s.grace) : grace(s),
       div:       clamp01(s.diversity || 0),
       territory: clamp01(s.territoryFrac || 0),
     };
-    const score = 100 * (n.acc*W.acc + n.surv*W.surv + n.apm*W.apm +
-                         n.kpm*W.kpm + n.div*W.div + n.territory*W.territory);
+    const score = 100 * (n.acc*W.acc + n.surv*W.surv + n.apm*W.apm + n.kpm*W.kpm +
+                         n.grace*W.grace + n.div*W.div + n.territory*W.territory);
     return Math.round(score);
   }
 
@@ -166,7 +180,7 @@
     return r;
   }
 
-  const api = { create: () => new Tracker(), Tracker, mastery, rank, diversity, RANKS, WINDOW_SEC };
+  const api = { create: () => new Tracker(), Tracker, mastery, grace, rank, diversity, RANKS, WINDOW_SEC, W };
   root.AMP = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

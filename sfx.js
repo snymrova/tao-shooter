@@ -103,6 +103,7 @@
       game.on('anchorDestroyed', (d) => this._anchorBoom(d));
       game.on('chaos',           ()  => this._chaosAlarm());
       game.on('terraform',       (d) => this._terraform(d));
+      game.on('reaction',        (d) => this._reaction(d));
       game.on('buy',             ()  => this._buy());
       game.on('victory',         ()  => this._victory());
       game.on('gameOver',        ()  => this._defeat());
@@ -357,6 +358,15 @@
         this._tone({ type: 'triangle', f0: degHz(6), f1: degHz(4),
                      peak: 0.05, attack: 0.005, decay: 0.08 });
       }
+    }
+
+    // Passive purification (item 13): water meeting corruption with no player
+    // action. Deliberately NOT the tool's rising cascade — one fixed low degree,
+    // quiet, so it reads as the land doing it rather than as your input.
+    _reaction(d) {
+      if (d.effect !== 'purify') return;
+      if (!this._ok('reaction', 0.18)) return;
+      this._tone({ type: 'sine', f0: degHz(8), peak: 0.035, attack: 0.02, decay: 0.30 });
     }
 
     _buy() {
