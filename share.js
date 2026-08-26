@@ -36,7 +36,14 @@
   const CARD_W = 1200, CARD_H = 630;      // landscape: OG / X / Discord
   const STORY_W = 1080, STORY_H = 1920;   // portrait 9:16: Stories / Reels / TikTok / Status
 
+  // H.264 MP4 first (Safari; Chrome ≥130 where an H.264 encoder exists): a
+  // fragmented MP4 with a real duration that X / WhatsApp / Discord accept
+  // as-is. Then WebM (Firefox, most Chrome builds) — its missing Duration is
+  // patched in by share/webm-fix.js so the scrub bar works. Bare 'video/mp4'
+  // is last: Chrome satisfies it with VP9-in-MP4, which uploaders reject.
   const MIME_PREFS = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1.42E01E',
     'video/webm;codecs=vp9,opus',
     'video/webm;codecs=vp8,opus',
     'video/webm',
@@ -47,6 +54,13 @@
     if (!root.MediaRecorder) return null;
     for (const m of MIME_PREFS) if (MediaRecorder.isTypeSupported(m)) return m;
     return null;
+  }
+
+  // Seekable WebM: write the measured duration into the EBML header (no-op for mp4).
+  async function finishBlob(chunks, mime, ext, ms) {
+    const blob = new Blob(chunks, { type: mime.split(';')[0] });
+    if (ext !== 'webm' || !root.WebmFix) return blob;
+    return root.WebmFix.fixDuration(blob, ms);
   }
 
   function baseUrl() {
@@ -170,6 +184,7 @@
         rec.ondataavailable = (e) => { if (e.data && e.data.size) chunks.push(e.data); };
         const done = new Promise((res) => { rec.onstop = res; });
         rec.start(250);
+        const recT0 = performance.now();
         const tailStart = ctrl.playStep;
         await new Promise((res) => {
           const DT = 1 / 60; let last = performance.now(), acc = 0, hold = 0;
@@ -186,10 +201,11 @@
           requestAnimationFrame(frame);
         });
         rec.stop(); await done;
+        const recMs = performance.now() - recT0;
         const hadAudio = !!clipSfx;
         resume();
         this._dropClip();
-        this.clipBlob = new Blob(chunks, { type: mime.split(';')[0] });
+        this.clipBlob = await finishBlob(chunks, mime, ext, recMs);
         this.clipUrl = URL.createObjectURL(this.clipBlob);
         this.clipExt = ext;
         this.clipHasAudio = hadAudio;
@@ -230,9 +246,10 @@
       } catch (e) { console.warn('[share] MediaRecorder failed', e); this.rec = null; return; }
       this._chunks = [];
       this.rec.ondataavailable = (e) => { if (e.data && e.data.size) this._chunks.push(e.data); };
-      this.rec.onstop = () => {
-        const blob = new Blob(this._chunks, { type: mime });
-        this._chunks = [];
+      const recT0 = performance.now();
+      this.rec.onstop = async () => {
+        const chunks = this._chunks; this._chunks = [];
+        const blob = await finishBlob(chunks, mime, this.videoExt, performance.now() - recT0);
         if (blob.size > 0) { this.videoBlob = blob; this.videoUrl = URL.createObjectURL(blob); }
         this.recording = false;
         this._setRecDot(false);
