@@ -22,12 +22,16 @@
  *                    run. Audio comes from a second Sfx mixed off-screen into
  *                    the recorder (SFX.Sfx.forRecording) — the speakers stay
  *                    quiet while the end screen is up. Muted live ⇒ silent clip.
+ *                    Default 9:16 (1080x1920, player-centred crop + HUD strip,
+ *                    matches the story card); a remembered toggle gives 16:9.
  * ========================================================================== */
 (function () {
   'use strict';
 
   const root = (typeof window !== 'undefined') ? window : globalThis;
   const REC_KEY = 'taoshooter.record';
+  const ASPECT_KEY = 'taoshooter.clipAspect';   // '9:16' (default) | '16:9'
+  const HUD_FRAC = 0.12;                       // portrait clip: bottom strip for rank/mastery/seed
   const MAX_REC_MS = 12 * 60 * 1000;      // hard stop: a 12-min run is ~270 MB at 3 Mbps
   // 3 Mbps is plenty for a flat-shaded 1080p canvas (VP9) and halves the
   // in-RAM chunk buffer: ~23 MB/min instead of ~46.
@@ -123,6 +127,9 @@
       this.rec = null; this._chunks = []; this._recTimer = null; this._audioDest = null;
       this.recording = false;
       this.recorder = null; this.token = null;     // replay token of the last run (highlight source)
+      this.clipAspect = '9:16';
+      try { if (localStorage.getItem(ASPECT_KEY) === '16:9') this.clipAspect = '16:9'; } catch (e) {}
+      this.clipStats = null;                       // {frames, outside}: portrait crop coverage of the player
       this.clipBlob = null; this.clipUrl = null; this.clipBusy = false;
       this.wantRecord = false;
       try { this.wantRecord = localStorage.getItem(REC_KEY) === '1'; } catch (e) {}
@@ -179,16 +186,80 @@
       return !!(this.canRecord && this.token && this.token.steps > 0 && root.Game && root.ReplayController);
     }
 
+    setClipAspect(a) {
+      this.clipAspect = a === '16:9' ? '16:9' : '9:16';
+      try { localStorage.setItem(ASPECT_KEY, this.clipAspect); } catch (e) {}
+      this._dropClip();                           // a rendered clip is aspect-specific
+    }
+
+    // Portrait blit: full canvas height, width = h·9/16, centred on the player
+    // and clamped to the frame (or full width + cropped height in a portrait
+    // window). Drawn onto the 1080x1920 canvas the recorder captures, with the
+    // HUD strip along the bottom. One drawImage per frame.
+    _blitPortrait(off, shell, game, run) {
+      const src = shell.canvas, sw = src.width, sh = src.height, dpr = shell.dpr || 1;
+      const ctx = off.getContext('2d');
+      const W = off.width, H = off.height, vidH = Math.round(H * (1 - HUD_FRAC));
+      let cw, cx, cy, ch;
+      const px = (game.player.x - shell.camX) * dpr, py = (game.player.y - shell.camY) * dpr;
+      if (sh * W / vidH <= sw) {           // landscape frame: crop width
+        ch = sh; cw = Math.round(sh * W / vidH); cy = 0;
+        cx = Math.round(Math.max(0, Math.min(px - cw / 2, sw - cw)));
+      } else {                             // portrait-ish frame: crop height
+        cw = sw; ch = Math.round(sw * vidH / W); cx = 0;
+        cy = Math.round(Math.max(0, Math.min(py - ch / 2, sh - ch)));
+      }
+      const st = this.clipStats;
+      if (st) { st.frames++; if (px < cx || px > cx + cw || py < cy || py > cy + ch) st.outside++; }
+      ctx.fillStyle = '#0a0a0f'; ctx.fillRect(0, 0, W, H);
+      ctx.drawImage(src, cx, cy, cw, ch, 0, 0, W, vidH);
+      this._clipHud(ctx, game, run, W, H, vidH);
+    }
+
+    _clipHud(ctx, game, run, W, H, top) {
+      const ink = '#e0d5c1', dim = '#8a8273', yang = '#ffb454', yin = '#4fd6ff';
+      const font = (w, px) => w + ' ' + px + 'px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+      const g = ctx.createLinearGradient(0, top - 80, 0, top);
+      g.addColorStop(0, 'rgba(10,10,15,0)'); g.addColorStop(1, 'rgba(10,10,15,1)');
+      ctx.fillStyle = g; ctx.fillRect(0, top - 80, W, 80);
+      ctx.fillStyle = '#0a0a0f'; ctx.fillRect(0, top, W, H - top);
+      const mastery = run ? (run.mastery || 0) : 0;
+      const rank = run && run.rank ? String(run.rank).toUpperCase() : '';
+      const L = 64, base = top + 96;
+      ctx.textBaseline = 'alphabetic';
+      ctx.fillStyle = yang; ctx.font = font('800', 92); ctx.letterSpacing = '0px';
+      ctx.fillText(String(mastery), L, base);
+      const mw = ctx.measureText(String(mastery)).width;
+      ctx.fillStyle = dim; ctx.font = font('600', 28);
+      ctx.fillText('/100', L + mw + 8, base);
+      ctx.fillStyle = ink; ctx.font = font('700', 30); ctx.letterSpacing = '4px';
+      ctx.fillText(rank, L, base + 44);
+      const rw = ctx.measureText(rank).width;
+      ctx.fillStyle = dim; ctx.font = font('600', 14); ctx.letterSpacing = '3px';
+      ctx.fillText('MASTERY', L + rw + 18, base + 44);
+      ctx.textAlign = 'right';
+      ctx.fillStyle = dim; ctx.font = font('600', 22); ctx.letterSpacing = '5px';
+      ctx.fillText('TAO SHOOTER', W - L, base - 40);
+      ctx.fillStyle = yin; ctx.font = font('700', 28); ctx.letterSpacing = '1px';
+      ctx.fillText('world #' + (game._seed >>> 0), W - L, base + 4);
+      ctx.fillStyle = dim; ctx.font = font('500', 22); ctx.letterSpacing = '0px';
+      ctx.fillText(baseUrl().replace(/^https?:\/\//, ''), W - L, base + 44);
+      ctx.textAlign = 'left'; ctx.letterSpacing = '0px';
+    }
+
     // Re-simulates the recorded run to the start of its best HL_SECONDS window
     // (pickWindow over the run's telemetry; tail when there is none), then
     // plays that window through the Shell at real time under a MediaRecorder,
-    // with a 1 s cold open before it. Pauses the live
+    // with a 1 s cold open before it. opts.aspect '9:16' (default, story
+    // format via _blitPortrait) or '16:9' (the raw canvas). Pauses the live
     // rAF loop while it draws (the end screen is DOM, so the player keeps
     // seeing it), then hands the loop back. onProgress(text) drives the button.
-    async makeClip(onProgress) {
+    async makeClip(onProgress, opts) {
       if (!this.canClip || this.clipBusy) return null;
       const say = onProgress || (() => {});
       const shell = this.shell, tok = this.token;
+      const aspect = (opts && opts.aspect) || this.clipAspect;
+      const portrait = aspect !== '16:9';
       this.clipBusy = true;
       const yieldFrame = () => new Promise((r) => setTimeout(r, 0));
       let g2, ctrl, liveVfx, clipSfx = null, resumed = false;
@@ -229,7 +300,10 @@
         // 3) record the tail at real time
         const mime = pickMime();
         const ext = mime && mime.indexOf('mp4') >= 0 ? 'mp4' : 'webm';
-        const stream = shell.canvas.captureStream(60);
+        let off = null;
+        if (portrait) { off = document.createElement('canvas'); off.width = STORY_W; off.height = STORY_H; }
+        this.clipStats = portrait ? { frames: 0, outside: 0 } : null;
+        const stream = (off || shell.canvas).captureStream(60);
         if (clipSfx) for (const t of clipSfx.stream.getAudioTracks()) stream.addTrack(t);
         const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: VIDEO_BPS, audioBitsPerSecond: AUDIO_BPS });
         const chunks = [];
@@ -247,6 +321,7 @@
             while (acc >= DT && n < 4 && !over()) { g2.step(DT); acc -= DT; n++; i++; }
             if (shell.vfx) shell.vfx.tick(d);
             shell.render(g2);
+            if (off) this._blitPortrait(off, shell, g2, this.lastRun);
             const span = (endStep - tailStart) / 60;
             say('Rendering… ' + Math.min(span, (ctrl.playStep - tailStart) / 60).toFixed(0) + '/' + span.toFixed(0) + ' s');
             if (over()) { hold += d; if (hold > (ctrl.finished ? 0.6 : 0.15)) return res(); }  // linger on the final frame
@@ -263,6 +338,8 @@
         this.clipUrl = URL.createObjectURL(this.clipBlob);
         this.clipExt = ext;
         this.clipHasAudio = hadAudio;
+        this.clipAspectDone = aspect;
+        if (this.clipStats && /[?&]debugclip/.test(location.search)) console.log('[share] clip crop', this.clipStats);
         return this.clipBlob;
       } catch (e) {
         console.warn('[share] highlight failed', e);
@@ -530,9 +607,10 @@
       const vid = btn('Download video', '', () => {
         if (this.videoUrl) this._download(this.videoUrl, 'tao-shooter-' + game._seed + '.' + this.videoExt);
       });
-      // Highlight: last 20 s re-rendered from the replay token (see makeClip).
-      const clipName = () => 'tao-shooter-' + game._seed + '-highlight.' + (this.clipExt || 'webm');
-      const clipBtn = btn('Highlight clip (' + HL_SECONDS + ' s)', '', async () => {
+      // Highlight: best 20 s re-rendered from the replay token (see makeClip).
+      const clipName = () => 'tao-shooter-' + game._seed + '-highlight' + (this.clipAspectDone === '16:9' ? '' : '-story') + '.' + (this.clipExt || 'webm');
+      const clipLabel = () => 'Highlight clip (' + HL_SECONDS + ' s · ' + this.clipAspect + ')';
+      const clipBtn = btn('', '', async () => {
         if (this.clipBlob) {
           await this._shareBlob(this.clipBlob, clipName(), text, url, say, 'Clip saved');
           return;
@@ -543,14 +621,23 @@
         if (blob) {
           clipBtn.textContent = 'Share highlight (' + (blob.size / 1048576).toFixed(1) + ' MB)';
           clipBtn.classList.add('primary');
-          say('Best ' + HL_SECONDS + ' s @ ' + fmtClock(this.clipAtSec || 0) +
-              (this.clipHasAudio ? ' with sound' : ', silent (sound was off)') + ' — 9:16-crop it in the app');
+          say('Best ' + HL_SECONDS + ' s @ ' + fmtClock(this.clipAtSec || 0) + ' · ' + this.clipAspectDone +
+              (this.clipHasAudio ? ' with sound' : ', silent (sound was off)'));
         } else {
           clipBtn.textContent = 'Highlight unavailable';
           clipBtn.disabled = true;
         }
       });
-      if (!this.canClip) clipBtn.style.display = 'none';
+      clipBtn.textContent = clipLabel();
+      const aspectBtn = btn('', '', () => {
+        this.setClipAspect(this.clipAspect === '9:16' ? '16:9' : '9:16');
+        aspectBtn.textContent = this.clipAspect === '9:16' ? 'Story ▾' : 'Wide ▾';
+        aspectBtn.title = 'Clip format: ' + (this.clipAspect === '9:16' ? 'portrait 9:16 (Reels / Shorts / Status)' : 'landscape 16:9 (X / Discord)');
+        clipBtn.textContent = clipLabel(); clipBtn.classList.remove('primary'); clipBtn.disabled = false;
+      });
+      aspectBtn.textContent = this.clipAspect === '9:16' ? 'Story ▾' : 'Wide ▾';
+      aspectBtn.title = 'Clip format: ' + (this.clipAspect === '9:16' ? 'portrait 9:16 (Reels / Shorts / Status)' : 'landscape 16:9 (X / Discord)');
+      if (!this.canClip) { clipBtn.style.display = 'none'; aspectBtn.style.display = 'none'; }
       const syncVid = () => {
         if (this.videoUrl) { vid.style.display = ''; vid.textContent = 'Download video (' + (this.videoBlob.size / 1048576).toFixed(1) + ' MB)'; }
         else if (this.recording || this.rec) { vid.style.display = ''; vid.textContent = 'Finishing video…'; vid.disabled = true; }
