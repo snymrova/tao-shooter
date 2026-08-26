@@ -68,6 +68,27 @@
   // ---------- Corruption spread config ----------
   const CORRUPTION_SPREAD_CHANCE = 0.15;  // per-tile chance to spread each interval
   const ANCHOR_SPREAD_INTERVAL   = 0.5;   // seconds between anchor spread ticks
+  // ---- bitset scan helper -------------------------------------------------
+  // First set bit index in [i, end) of a Uint32Array bitset, or -1. The two
+  // round-robin sweeps in WorldGrid.update use this to hop over stretches of
+  // tiles they would only have skipped, visiting the SAME tiles in the SAME
+  // order as a linear scan (so RNG draw order is unchanged).
+  function nextSet(bits, i, end) {
+    let w = i >>> 5;
+    const endW = (end + 31) >>> 5;
+    let word = bits[w] & (0xFFFFFFFF << (i & 31));
+    for (;;) {
+      if (word) {
+        const j = (w << 5) + (31 - Math.clz32(word & -word));
+        return j < end ? j : -1;
+      }
+      if (++w >= endW) return -1;
+      word = bits[w];
+    }
+  }
+  const SPREAD_DX = [-1, 1, 0, 0], SPREAD_DY = [0, 0, -1, 1];   // was dirs[[-1,0],[1,0],[0,-1],[0,1]]
+  function isReactive(t) { return t === TILE.WATER || t === TILE.LAVA || t === TILE.CORRUPTION; }
+
   const ANCHOR_INFLUENCE         = 12;    // tiles: base radius (+ tier*4) within which
                                           // corruption self-spreads around a living anchor
 
@@ -205,6 +226,12 @@
       // 60x/s was ~7% of sim time. Same numbers, O(1).
       this._counts = new Uint32Array(TILE._NAMES.length);
       this._counts[TILE.GRASS] = this.cols * this.rows;
+      // Bitsets for the two update() sweeps: corruption tiles, and "reactive"
+      // tiles (water/lava/corruption — anything the chain-reaction scan looks
+      // at). Kept in lockstep by setTile()/generate().
+      const words = (this.cols * this.rows + 31) >>> 5;
+      this._corrBits = new Uint32Array(words);
+      this._reactBits = new Uint32Array(words);
       this.anchors = [];                          // CorruptionAnchor[]
       this._chainTimer = 0;
       this._corruptionTimer = 0;                  // accumulator for background spread
@@ -230,7 +257,15 @@
       if (col < 0 || col >= this.cols || row < 0 || row >= this.rows) return false;
       const i = this._idx(col, row);
       const prev = this.tiles[i];
-      if (prev !== type) { this._counts[prev]--; this._counts[type]++; }
+      if (prev !== type) {
+        this._counts[prev]--; this._counts[type]++;
+        const w = i >>> 5, m = 1 << (i & 31);
+        if (type === TILE.CORRUPTION) this._corrBits[w] |= m;
+        else if (prev === TILE.CORRUPTION) this._corrBits[w] &= ~m;
+        const wasR = isReactive(prev), isR = isReactive(type);
+        if (isR && !wasR) this._reactBits[w] |= m;
+        else if (wasR && !isR) this._reactBits[w] &= ~m;
+      }
       this.tiles[i] = type;
       // Render-side dirty-tile hook (Shell's terrain layer cache). Purely
       // additive: null in headless/batch runs, never touches sim state or RNG.
@@ -267,6 +302,8 @@
       this.tiles.fill(TILE.GRASS);
       this._counts.fill(0);
       this._counts[TILE.GRASS] = this.tiles.length;
+      this._corrBits.fill(0);
+      this._reactBits.fill(0);
       this.anchors = [];
 
       // (1) Water bodies — 8-12 clusters of 3-6 tiles
@@ -447,39 +484,44 @@
           // Round-robin sweep: continue from where the previous tick stopped so
           // every part of the map gets its share of the MAX_SPREADS budget.
           const total = this.tiles.length;
-          const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+          const bits = this._corrBits;
           let scanned = 0;
           let i = this._spreadCursor % total;
-          for (; living.length && scanned < total && spreads < MAX_SPREADS;
-               scanned++, i = (i + 1) % total) {
-            if (this.tiles[i] !== TILE.CORRUPTION) continue;
-            {
+          // Equivalent to a linear scan from the cursor that `continue`s on
+          // every non-corruption tile — the bitset just jumps those in bulk.
+          while (living.length && scanned < total && spreads < MAX_SPREADS) {
+            const end = Math.min(total, i + (total - scanned));
+            const j = nextSet(bits, i, end);
+            if (j < 0) { scanned += end - i; i = end % total; continue; }
+            scanned += j - i; i = j;
+            spread: {
               const c = i % this.cols, r = (i / this.cols) | 0;
               let near = false;
-              for (const a of living) {
+              for (let k = 0; k < living.length; k++) {
+                const a = living[k];
                 const R = ANCHOR_INFLUENCE + a.tier * 4;
                 const dc = a.col - c, dr = a.row - r;
                 if (dc * dc + dr * dr <= R * R) { near = true; break; }
               }
-              if (!near) continue;
-            }
-            if (rng() >= CORRUPTION_SPREAD_CHANCE) continue;
-            const col = i % this.cols, row = (i / this.cols) | 0;
-            const [dx, dy] = dirs[Math.floor(rng() * 4)];
-            const nc = col + dx, nr = row + dy;
-            if (this.inBounds(nc, nr)) {
-              const t = this.getTile(nc, nr);
-              const resist = (game && game.spreadResistanceAt) ? game.spreadResistanceAt(nc, nr) : 1;
-              if ((t === TILE.GRASS || t === TILE.WATER) && rng() < resist) {
-                this.setTile(nc, nr, TILE.CORRUPTION);
-                this._reactions.push({
-                  colA: nc, rowA: nr, colB: nc, rowB: nr,
-                  newA: TILE.CORRUPTION, newB: TILE.CORRUPTION,
-                  effect: 'corruptSpread', explosion: false,
-                });
-                spreads++;
+              if (!near) break spread;
+              if (rng() >= CORRUPTION_SPREAD_CHANCE) break spread;
+              const d = Math.floor(rng() * 4);
+              const nc = c + SPREAD_DX[d], nr = r + SPREAD_DY[d];
+              if (this.inBounds(nc, nr)) {
+                const t = this.getTile(nc, nr);
+                const resist = (game && game.spreadResistanceAt) ? game.spreadResistanceAt(nc, nr) : 1;
+                if ((t === TILE.GRASS || t === TILE.WATER) && rng() < resist) {
+                  this.setTile(nc, nr, TILE.CORRUPTION);
+                  this._reactions.push({
+                    colA: nc, rowA: nr, colB: nc, rowB: nr,
+                    newA: TILE.CORRUPTION, newB: TILE.CORRUPTION,
+                    effect: 'corruptSpread', explosion: false,
+                  });
+                  spreads++;
+                }
               }
             }
+            scanned++; i = (i + 1) % total;
           }
           this._spreadCursor = i;
         }
@@ -493,24 +535,29 @@
 
       // Scan tiles round-robin, checking neighbours for reaction pairs.
       // To avoid double-processing, we only check right + down neighbours.
+      // Bitset-skipped linear scan (see nextSet): visits exactly the water /
+      // lava / corruption tiles a full scan would, in the same order.
       const totalTiles = this.tiles.length;
+      const rbits = this._reactBits;
       let ri = this._reactCursor % totalTiles;
-      for (let scanned = 0; scanned < totalTiles && count < MAX_REACTIONS;
-           scanned++, ri = (ri + 1) % totalTiles) {
+      let rscanned = 0;
+      while (rscanned < totalTiles && count < MAX_REACTIONS) {
+        const end = Math.min(totalTiles, ri + (totalTiles - rscanned));
+        const j = nextSet(rbits, ri, end);
+        if (j < 0) { rscanned += end - ri; ri = end % totalTiles; continue; }
+        rscanned += j - ri; ri = j;
         const a = this.tiles[ri];
-        if (a === TILE.GRASS || a === TILE.OBSIDIAN || a === TILE.VOID) continue;
         const col = ri % this.cols, row = (ri / this.cols) | 0;
-
-        for (const [nc, nr] of [[col + 1, row], [col, row + 1]]) {
-          if (!this.inBounds(nc, nr)) continue;
-          const b = this.getTile(nc, nr);
-          const reaction = this._react(a, b, col, row, nc, nr);
-          if (reaction) {
-            this._reactions.push(reaction);
-            count++;
-            if (count >= MAX_REACTIONS) break;
-          }
+        // right neighbour, then down (only these two: no double-processing)
+        if (col + 1 < this.cols) {
+          const reaction = this._react(a, this.tiles[ri + 1], col, row, col + 1, row);
+          if (reaction) { this._reactions.push(reaction); count++; }
         }
+        if (count < MAX_REACTIONS && row + 1 < this.rows) {
+          const reaction = this._react(a, this.tiles[ri + this.cols], col, row, col, row + 1);
+          if (reaction) { this._reactions.push(reaction); count++; }
+        }
+        rscanned++; ri = (ri + 1) % totalTiles;
       }
       this._reactCursor = ri;
 
@@ -534,10 +581,10 @@
     // descriptor or null.
     _react(a, b, colA, rowA, colB, rowB) {
       // Sort by tile type for canonical pair matching
-      const pair = a < b ? [a, b] : [b, a];
+      const lo = a < b ? a : b, hi = a < b ? b : a;
 
       // water + lava → obsidian (steam)
-      if (pair[0] === TILE.WATER && pair[1] === TILE.LAVA) {
+      if (lo === TILE.WATER && hi === TILE.LAVA) {
         return {
           colA, rowA, colB, rowB,
           newA: TILE.OBSIDIAN, newB: TILE.OBSIDIAN,
@@ -547,7 +594,7 @@
       }
 
       // corruption + lava → explosion (clears both, area damage)
-      if (pair[0] === TILE.CORRUPTION && pair[1] === TILE.LAVA) {
+      if (lo === TILE.CORRUPTION && hi === TILE.LAVA) {
         return {
           colA, rowA, colB, rowB,
           newA: TILE.GRASS, newB: TILE.GRASS,
@@ -557,7 +604,7 @@
       }
 
       // water + corruption → grass (purification)
-      if (pair[0] === TILE.WATER && pair[1] === TILE.CORRUPTION) {
+      if (lo === TILE.WATER && hi === TILE.CORRUPTION) {
         return {
           colA, rowA, colB, rowB,
           newA: TILE.GRASS, newB: TILE.GRASS,
