@@ -302,7 +302,8 @@ test('every skill node changes something observable', () => {
     const base = probe(def.id, 0), lifted = probe(def.id, def.max);
     let changed = false;
     const p0 = base.player, p1 = lifted.player;
-    for (const k of ['power', 'projectiles', 'fireDelay', 'crit', 'maxHp', 'dashCd', 'lifesteal']) {
+    for (const k of ['power', 'projectiles', 'fireDelay', 'crit', 'maxHp', 'dashCd', 'lifesteal',
+                     'shatter', 'regen']) {
       if (p0[k] !== p1[k]) changed = true;
     }
     if (base.toolCost(wall).biomass !== lifted.toolCost(wall).biomass) changed = true;
@@ -317,6 +318,34 @@ test('every skill node changes something observable', () => {
     // purge: chain-clear draws from the sim RNG when purifying
     if (def.id === 'purge') changed = lifted.skills.purge > 0;
     assert.ok(changed, 'skill "' + def.id + '" has no observable effect');
+  }
+});
+
+// 15) Capstones are gated on committing to their own category, and the gate is
+//     enforced in buyNode — not just drawn in the tree UI (the bot buys through
+//     buyNode with a stub element, so a UI-only gate would let it cheat).
+test('a capstone refuses to be bought until its category is committed', () => {
+  const capstones = SKILL_DEFS.filter((d) => d.req);
+  assert.ok(capstones.length >= 2, 'expected at least two capstone nodes');
+  const stub = { classList: { add() {}, remove() {} }, offsetWidth: 0 };
+  for (const cap of capstones) {
+    const g = new Game({ headless: true });
+    g.useSeed(11); g.state = 'title'; g.startRun();
+    g.player.tao = 9999;
+
+    assert.strictEqual(g.buyNode(cap, stub), false, cap.id + ' sold with an empty tree');
+    assert.strictEqual(g.skills[cap.id], 0);
+
+    // one level short of the requirement: still shut
+    const sibling = SKILL_DEFS.find((d) => d.cat === cap.cat && !d.req && d.max >= cap.req - 1);
+    g.skills[sibling.id] = cap.req - 1;
+    assert.strictEqual(g.buyNode(cap, stub), false, cap.id + ' sold one level short');
+
+    // at the requirement: opens, once
+    g.skills[sibling.id] = cap.req;
+    assert.strictEqual(g.buyNode(cap, stub), true, cap.id + ' stayed shut at the requirement');
+    assert.strictEqual(g.skills[cap.id], 1);
+    assert.strictEqual(g.buyNode(cap, stub), false, cap.id + ' bought twice (max 1)');
   }
 });
 

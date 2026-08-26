@@ -178,6 +178,11 @@
   .node .lvl { position: absolute; top: 8px; right: 10px; font-size: 10px; color: var(--ink-dim); letter-spacing: 1px; }
   .node.afford:hover { border-color: var(--ember-edge); transform: translateY(-2px); box-shadow: 0 6px 18px rgba(196,131,58,0.12); }
   .node.locked { opacity: 0.45; cursor: not-allowed; }
+  /* sealed: a capstone whose category has not been committed to yet. Dashed,
+     not dimmed — it is a door with a condition on it, not a thing you cannot
+     afford, and the cost line says the condition instead of a price. */
+  .node.sealed { opacity: 0.62; cursor: not-allowed; border-style: dashed; }
+  .node.sealed .cost { color: var(--yin); letter-spacing: 0.02em; }
   .node.maxed { border-color: rgba(79,214,255,0.45); }
   .node.maxed .cost { color: var(--yin); }
   .tree-hint { color: var(--ink-dim); font-size: 12px; letter-spacing: 1px; margin-top: 4px; }
@@ -786,10 +791,11 @@ class Shell {
     SKILL_DEFS.forEach(def => {
       const lvl = game.skills[def.id];
       const maxed = lvl >= def.max;
+      const sealed = !maxed && nodeLocked(def, game.skills);
       const cost = nodeCost(def, lvl);
-      const afford = !maxed && game.player.tao >= cost;
+      const afford = !maxed && !sealed && game.player.tao >= cost;
       const el = document.createElement('div');
-      el.className = 'node ' + (maxed ? 'maxed' : afford ? 'afford' : 'locked');
+      el.className = 'node ' + (maxed ? 'maxed' : sealed ? 'sealed' : afford ? 'afford' : 'locked');
       const dot = SKILL_CATS[def.cat] || '#888';
       el.innerHTML = `
         <div class="cat-dot" style="background:${dot}" title="${def.cat}"></div>
@@ -797,20 +803,26 @@ class Shell {
         <div class="glyph">${def.glyph}</div>
         <div class="nm">${def.name}</div>
         <div class="desc">${def.desc}</div>
-        <div class="cost">${maxed ? 'MAX' : '☯ ' + cost}</div>`;
+        <div class="cost">${maxed ? 'MAX' : sealed ? (def.req + ' in ' + def.cat) : '☯ ' + cost}</div>`;
       el.onclick = () => game.buyNode(def, el);
       grid.appendChild(el);
     });
 
-    // diversity dividend hint — rewards spreading across categories
-    const invested = new Set();
-    SKILL_DEFS.forEach(d => { if (game.skills[d.id] > 0) invested.add(d.cat); });
-    const bonus = Math.round(0.06 * Math.max(0, invested.size - 1) * 100);
+    // focus dividend hint — depth in one category, plus one point outside it
+    const bonus = Math.round((game.player.diversity - 1) * 100);
+    let deepCat = null, deep = 0, total = 0;
+    ALL_CATS.forEach(c => {
+      const n = catLevels(game.skills, c);
+      total += n;
+      if (n > deep) { deep = n; deepCat = c; }
+    });
     const hint = document.getElementById('treeHint');
     if (hint) {
+      const colour = SKILL_CATS[deepCat] || '#5fce7a';
       hint.innerHTML = bonus > 0
-        ? `Diversity dividend: <b style="color:#5fce7a">+${bonus}% damage</b> from ${invested.size} categories — spread your build to grow it.`
-        : 'Tip: investing across <b style="color:#e07a5f">offense</b>, <b style="color:#5fce7a">sustain</b> & <b style="color:#4fd6ff">mobility</b> grants a diversity damage dividend.';
+        ? `Focus dividend: <b style="color:#5fce7a">+${bonus}% damage</b> — ${deep} deep in <b style="color:${colour}">${deepCat}</b>`
+          + (total > deep ? ', and a step outside it.' : `. One point in another category adds +${Math.round(DIVIDEND_SPLASH * 100)}%.`)
+        : 'Tip: the dividend pays for <b>depth</b> — go deep in one of <b style="color:#e07a5f">offense</b>, <b style="color:#5fce7a">sustain</b> or <b style="color:#4fd6ff">mobility</b>, then take a single step outside it.';
     }
   }
 
@@ -917,7 +929,7 @@ class Shell {
     let cheapest = Infinity;
     for (const d of SKILL_DEFS) {
       const lvl = game.skills[d.id];
-      if (lvl < d.max) cheapest = Math.min(cheapest, nodeCost(d, lvl));
+      if (lvl < d.max && !nodeLocked(d, game.skills)) cheapest = Math.min(cheapest, nodeCost(d, lvl));
     }
     const afford = p.tao >= cheapest;
     if (afford && !this._affordPrev) this._pipUntil = game.clock + 5;
@@ -1338,7 +1350,7 @@ class Shell {
     const tool = next >= 0 && window.TOOLS ? window.TOOLS[next] : null;
     if (tool && tool.id === 'corrupt')
       this._hint('corrupt', 'corruption costs blood',
-                 'each tile spends 2 HP, and it spreads into the grass around it');
+                 'each tile spends 2 HP — and corruption burns where it meets lava');
   }
 
   // ---- input ----

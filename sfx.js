@@ -95,6 +95,7 @@
       game.on('kill',            (d) => this._kill(d));
       game.on('bossSpawn',       () => this._boss());
       game.on('bossWindup',      () => this._bossWindup());
+      game.on('bossEnrage',      () => this._bossEnrage());
       game.on('seedLand',        () => this._seedLand());
       game.on('dash',            ()  => this._dash());
       game.on('contact',         (d) => this._hurt(d.dmg));
@@ -280,6 +281,14 @@
       // below the root in the whole palette, so it reads as "something bigger".
       this._tone({ type: 'sine', f0: ROOT / 4, f1: ROOT / 2, peak: 0.28, attack: 0.05, decay: 1.2 });
       this._tone({ type: 'triangle', f0: ROOT / 2, f1: ROOT, peak: 0.14, attack: 0.10, decay: 0.9 });
+    }
+
+    // Enrage: the wake drone again, a fifth up and half as long — the same
+    // voice saying the same thing faster, which is exactly what changed.
+    _bossEnrage() {
+      if (!this._ok('bossEnrage', 0.5)) return;
+      this._tone({ type: 'sine', f0: ROOT / 2, f1: ROOT * PHI, peak: 0.24, attack: 0.03, decay: 0.7 });
+      this._tone({ type: 'triangle', f0: ROOT, f1: ROOT * 2, peak: 0.12, attack: 0.06, decay: 0.5 });
     }
 
     _bossWindup() {

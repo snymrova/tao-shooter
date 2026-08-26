@@ -679,6 +679,28 @@
       return null;
     }
 
+    // Sample a living corruption tile at least `minDist` px from (px, py).
+    // Rejection sampling against the corruption bitset with a fixed try budget
+    // — one rng draw per try — so the cost never scales with the map and the
+    // draw count stays bounded (and therefore replay-stable). Returns the tile
+    // centre [wx, wy], or null when the budget runs out: early on, and once the
+    // map is nearly clean, there simply is not much blight to be born from, and
+    // the caller falls back to an edge spawn.
+    sampleCorruption(rng, px, py, minDist, tries) {
+      const n = this.tiles.length, md2 = minDist * minDist;
+      for (let k = 0; k < tries; k++) {
+        const i = Math.floor(rng() * n);
+        if (!(this._corrBits[i >>> 5] & (1 << (i & 31)))) continue;
+        const col = i % this.cols, row = (i / this.cols) | 0;
+        const wx = col * this.tileSize + this.tileSize / 2;
+        const wy = row * this.tileSize + this.tileSize / 2;
+        const dx = wx - px, dy = wy - py;
+        if (dx * dx + dy * dy < md2) continue;
+        return [wx, wy];
+      }
+      return null;
+    }
+
     // Count living anchors
     livingAnchors() {
       let n = 0;

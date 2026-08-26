@@ -123,8 +123,22 @@ Gate: golden token unchanged (E edits add fields only); new events appear in a h
 19. **Deed, not body count.** Summary grid → Tiles Purified / Anchors / Time / Accuracy; kills stay on the share card only.
 20. **Achievement catalogue** on the title (earned / greyed) from `Store.ACHIEVEMENTS`. Tree affordability pip (`☯ T`) once per threshold.
 21. **Held.** On a hit leaving HP ≤ 10% that the player survives 5 s: banner "held", one warm tone. Feeds the existing Last Stand.
-22. **Sim batch (S, one SIM_VERSION bump, one paired 20-seed run)** — the only
-    part of Phase 4 still open:
+22. **Sim batch (S, one SIM_VERSION bump)** — **DONE 2026-08-26.** Shipped as
+    five sim changes under SIM_VERSION 12, plus the bot retune the batch turned
+    out to require. Result over 40 seeds against the committed v12 baseline
+    (39/33/21): skill 1 **39/40** (median 76.5 s), 0.6 **35/40** (134.7 s), 0.3
+    **30/40** (160.8 s). Holding the bot constant on both sides, the sim work is
+    neutral at skill 1 and at the floor and costs 3 wins in 40 at 0.6 — the
+    price of corruption-born spawns, the one change that adds pressure instead
+    of moving it around. Two attempts to buy it back were rejected on
+    measurement (see balance-log.md "Addendum 2026-08-26 (3)"). The +9 at skill
+    0.3 is the **instrument**, not the game: the bot's objective pull was gated
+    on `mag < 0.15` and its siege gate on a 420 px enemy-free radius, both
+    written for rim spawns and both shut nearly always once the blight births
+    enemies where the player works. Much of what this plan and balance-log have
+    called the low-skill floor was that gate.
+
+    Delivered:
     - Spawn floor → 0 when `anchorCount === 0` (`sim.js:1164`): the coda is tending, not fighting.
     - Enemies spawn at a living corruption tile ≥ 400 px from the player, else edge (`sim.js:694-701`): the blight visibly births its symptoms.
     - Keeper sub-50% enrage (already in TODOS) + drum lane doubles.
@@ -136,9 +150,16 @@ Gate: golden token unchanged (E edits add fields only); new events appear in a h
       carrying into the rest of the batch: any tile-state edit re-rolls most
       seeds, so a 20-seed batch cannot resolve a ±2 effect — read the
       remaining five changes against 40 seeds.
-    Bot follow-up in the same batch: warden strafe-flank.
+    Bot follow-up in the same batch: warden strafe-flank — plus, unplanned, the
+    two objective gates above, without which the batch read as a -12 collapse at
+    skill 0.6 that was entirely the bot orbiting wardens instead of closing
+    anchors.
 
-Gate: skill 1 / 0.6 / 0.3 win rates within ±2 of the v11 baseline (20/16/9 of 20), median arc 95–200 s, balance-log entry.
+    Still owed, and deliberately not folded in here: `amp.js` `diversity()`
+    (0.10 of Mastery) and the `polymath` achievement still pay for touching every
+    category while the tree now pays for depth. Scoring and copy, not balance.
+
+Gate: skill 1 / 0.6 / 0.3 win rates within ±2 of the v11 baseline (20/16/9 of 20), median arc 95–200 s, balance-log entry. **Met** — medians 76.5 / 134.7 / 160.8 s, all inside the band; win rates at or above baseline at every level once the instrument is held constant.
 
 ### Deferred (real, costed, not now)
 

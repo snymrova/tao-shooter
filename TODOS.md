@@ -2,6 +2,73 @@
 
 ## Deferred Items
 
+### Phase 4 sim batch — SHIPPED 2026-08-26 (SIM_VERSION 12)
+
+The last open item in `docs/experience-plan.md` (item 22). Five sim changes under
+one version bump, plus the bot work the batch turned out to require.
+
+- **Spawn floor → 0 with no anchors left** (`sim.js`): the coda after the last
+  anchor is tending the ground back to 70% clean, and a floor kept feeding it
+  enemies out of a map with almost nothing left to birth them. Pressure still
+  spawns while real corruption remains, so the quiet is earned, never free.
+- **Corruption-born spawns** (`sim.js` `Spawner.spawnFromCorruption`,
+  `world.js` `sampleCorruption`): the drip picks a living corruption tile at
+  least 400 px from the player, else the map edge. Rejection sampling against
+  the corruption bitset with a 10-draw budget, so the cost never scales with the
+  map and the draw count stays replay-stable. Chaos surges still spawn at the
+  rim on purpose — a surge arriving from outside reads as an invasion, a bloom
+  does not.
+- **Keeper sub-50% enrage**: charge cd ×0.62, burst cd ×0.68, stalk speed ×1.18,
+  radial burst 12 → 15 shots, one `bossEnrage` emit. The drum lane doubles
+  (quarters → eighths, +30% gain), vfx banner + ring, sfx wakes the drone a
+  fifth up. One threshold, one emit, everything turns at the same instant.
+- **Build identity**: two capstones — **Severance** (offense, kills shock
+  everything within 90 px for 26) and **Wellspring** (sustain, clean ground
+  restores 2 HP/s) — each `max:1`, ~60 ☯, gated on 3 levels already spent in
+  their own category (`nodeLocked`, enforced in `buyNode`, not just drawn).
+  The dividend now pays for **depth** (+1%/level in the deepest category, cap
+  10) plus a flat +4% for a single point outside it, replacing "+6% per extra
+  category touched" — which made the arithmetic optimum a shallow 1/1/1 spread
+  in every run. Calibrated power-neutral against the old rule on the bot's real
+  builds (1.12/1.12/1.06/1.06 → 1.10/1.13/1.10/1.09).
+- **Corrupt-tool hint** says "corruption burns where it meets lava" again — it
+  is true now that the `_react` guard is fixed.
+
+**Result (40 seeds, cap 300 s), vs the committed v12 baseline 39/33/21:**
+skill 1 **39/40** (med 76.5 s), 0.6 **35/40** (med 134.7 s), 0.3 **30/40**
+(med 160.8 s). Gate passed at 1 and 0.6; +9 at 0.3, and that +9 is the *bot*,
+not the game — see below.
+
+**The batch also found a bug in the measuring instrument.** The bot's objective
+logic assumed enemies arrive from the map rim: the goal pull was gated on
+`mag < 0.15` ("only when nothing is urgent") and it would only fire on an anchor
+with no enemy inside 420 px. With enemies born from the blight the bot was
+working in, both gates were shut nearly always — instrumented over three 300 s
+timeouts it was inside anchor range for 9-24% of the run and never shot the
+anchor for 50-96% of even that. Fixed in the same batch: the goal pull now fades
+with pressure instead of switching off (`goalSoft` / `goalFloor`), the siege gate
+is 260 px, and the warden strafe-flank is applied *after* the goal gate (range
+430 → 260) so circling a warden can never cancel the walk to the objective.
+
+Holding the instrument constant (new bot on both sides), the sim batch is
+**neutral at skill 1 and at the floor, -3 of 40 at 0.6** — the price of
+corruption-born spawns. Two attempts to buy that back were rejected on
+measurement: dropping the `+ anchorCount` spawn term (+1 in 40, noise) and
+pushing the birth distance to 520 px (worse, 34/40, and off-screen births lose
+the point of the change). The +9 at skill 0.3 against the committed baseline is
+entirely the bot: the old sim with the new bot scores the same 30/40. **A large
+part of what this log has called the low-skill floor was the bot's hard
+objective gate, not the player's hands** — every low-skill number logged before
+today was measured with a bot that stopped walking toward the objective whenever
+anything came near it.
+
+**Open follow-up (P, not S): the score still pays for breadth.** `amp.js`
+`diversity()` (weight 0.10 of Mastery) and the `polymath` achievement in
+`storage.js` both reward touching every category, while the tree now rewards
+depth. Nothing in the sim reads them, so this is a scoring-and-copy pass, not a
+balance one — but until it happens the game says two different things about what
+a good build is.
+
 ### ~~Corruption + lava explosion is unreachable~~ — RESOLVED 2026-08-26 (SIM_VERSION 12)
 - **Found:** 2026-08-26, while instrumenting the `reaction` emit (experience plan
   item 13). A 3-seed headless probe and a live browser probe both reported

@@ -1913,3 +1913,490 @@ Lesson for the remaining five changes in the Phase 4 batch: any edit that
 perturbs tile state re-rolls most seeds, so a 20-seed single batch cannot resolve
 a ±2 effect. Read them against 40 seeds, and treat the per-seed identical rows as
 the control group.
+
+## Batch 2026-08-26 15:38:46 — Phase 4 sim batch v12: spawn floor 0 with no anchors, corruption-born spawns, Keeper enrage, capstones + focus dividend, bot warden flank
+
+`runs=40 seed=1 cap=300s terraform=true skills=1,0.6,0.3`
+
+### skill=1 — win 37/40 (deaths 0, timeouts 3) | win time min/med/max 59.5/95.7/280.3s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 85.3 | 95.7 | 0/4 |
+| 2 | win | 120.8 | 87.2 | 0/5 |
+| 3 | win | 204.8 | 81.4 | 0/5 |
+| 4 | win | 222.4 | 72.5 | 0/5 |
+| 5 | win | 95.7 | 88.3 | 0/3 |
+| 6 | win | 61.1 | 96.9 | 0/3 |
+| 7 | win | 242.2 | 83.8 | 0/4 |
+| 8 | win | 280.3 | 85.4 | 0/4 |
+| 9 | win | 131.2 | 84.8 | 0/5 |
+| 10 | win | 91.2 | 90.1 | 0/4 |
+| 11 | win | 91.5 | 87.7 | 0/5 |
+| 12 | win | 188.0 | 84.8 | 0/5 |
+| 13 | timeout | 299.7 | 74.7 | 2/5 |
+| 14 | win | 76.5 | 94.1 | 0/3 |
+| 15 | timeout | 299.7 | 72.2 | 1/4 |
+| 16 | timeout | 299.6 | 87.8 | 1/5 |
+| 17 | win | 82.1 | 88.5 | 0/5 |
+| 18 | win | 133.3 | 88.5 | 0/3 |
+| 19 | win | 69.9 | 92.1 | 0/5 |
+| 20 | win | 189.6 | 89.2 | 0/3 |
+| 21 | win | 82.4 | 81.7 | 0/3 |
+| 22 | win | 203.5 | 82.6 | 0/3 |
+| 23 | win | 79.5 | 92.8 | 0/5 |
+| 24 | win | 134.4 | 88.6 | 0/5 |
+| 25 | win | 80.8 | 89.7 | 0/4 |
+| 26 | win | 116.3 | 94.0 | 0/3 |
+| 27 | win | 176.3 | 79.8 | 0/4 |
+| 28 | win | 88.5 | 89.6 | 0/5 |
+| 29 | win | 92.8 | 87.5 | 0/4 |
+| 30 | win | 228.0 | 91.4 | 0/5 |
+| 31 | win | 68.0 | 92.6 | 0/5 |
+| 32 | win | 59.5 | 96.3 | 0/3 |
+| 33 | win | 132.0 | 77.2 | 0/5 |
+| 34 | win | 93.9 | 95.9 | 0/5 |
+| 35 | win | 101.6 | 89.9 | 0/3 |
+| 36 | win | 69.3 | 94.9 | 0/3 |
+| 37 | win | 120.0 | 86.5 | 0/3 |
+| 38 | win | 146.4 | 86.6 | 0/5 |
+| 39 | win | 65.9 | 93.5 | 0/3 |
+| 40 | win | 80.5 | 94.4 | 0/5 |
+
+### skill=0.6 — win 21/40 (deaths 3, timeouts 16) | win time min/med/max 70.7/124.3/297.1s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 120.5 | 89.8 | 0/4 |
+| 2 | timeout | 299.7 | 75.3 | 1/5 |
+| 3 | timeout | 299.7 | 86.6 | 2/5 |
+| 4 | timeout | 299.7 | 66.5 | 1/5 |
+| 5 | win | 147.5 | 84.3 | 0/3 |
+| 6 | win | 123.2 | 87.9 | 0/3 |
+| 7 | win | 184.3 | 86.1 | 0/4 |
+| 8 | timeout | 299.8 | 79.9 | 1/4 |
+| 9 | timeout | 299.8 | 70.6 | 2/5 |
+| 10 | win | 139.2 | 86.2 | 0/4 |
+| 11 | win | 143.2 | 81.4 | 0/5 |
+| 12 | timeout | 299.7 | 73.1 | 1/5 |
+| 13 | death | 97.1 | 71.8 | 3/5 |
+| 14 | win | 154.4 | 89.2 | 0/3 |
+| 15 | timeout | 299.7 | 70.1 | 1/4 |
+| 16 | timeout | 299.8 | 83.5 | 1/5 |
+| 17 | win | 120.0 | 80.7 | 0/5 |
+| 18 | win | 193.4 | 86.1 | 0/3 |
+| 19 | win | 131.7 | 82.1 | 0/5 |
+| 20 | timeout | 299.7 | 78.4 | 1/3 |
+| 21 | win | 144.6 | 83.2 | 0/3 |
+| 22 | death | 73.9 | 82.2 | 2/3 |
+| 23 | win | 70.7 | 90.5 | 0/5 |
+| 24 | timeout | 299.7 | 74.1 | 2/5 |
+| 25 | win | 81.1 | 89.1 | 0/4 |
+| 26 | timeout | 299.8 | 91.6 | 1/3 |
+| 27 | timeout | 299.6 | 85.0 | 1/4 |
+| 28 | win | 142.4 | 85.2 | 0/5 |
+| 29 | timeout | 299.8 | 75.4 | 1/4 |
+| 30 | timeout | 299.8 | 76.1 | 1/5 |
+| 31 | win | 118.9 | 87.9 | 0/5 |
+| 32 | win | 120.8 | 92.6 | 0/3 |
+| 33 | timeout | 299.8 | 48.2 | 3/5 |
+| 34 | win | 87.7 | 93.2 | 0/5 |
+| 35 | win | 88.3 | 92.2 | 0/3 |
+| 36 | win | 297.1 | 80.2 | 0/3 |
+| 37 | death | 49.5 | 83.2 | 3/3 |
+| 38 | win | 111.5 | 79.0 | 0/5 |
+| 39 | win | 124.3 | 91.7 | 0/3 |
+| 40 | timeout | 299.7 | 89.7 | 2/5 |
+
+### skill=0.3 — win 20/40 (deaths 11, timeouts 9) | win time min/med/max 94.4/217.9/295.5s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | timeout | 299.7 | 88.2 | 2/4 |
+| 2 | death | 115.7 | 63.5 | 3/5 |
+| 3 | timeout | 299.7 | 73.5 | 2/5 |
+| 4 | death | 127.8 | 56.0 | 2/5 |
+| 5 | win | 105.9 | 87.0 | 0/3 |
+| 6 | win | 141.9 | 87.4 | 0/3 |
+| 7 | win | 251.2 | 79.0 | 0/4 |
+| 8 | timeout | 299.7 | 84.2 | 1/4 |
+| 9 | win | 295.5 | 81.1 | 0/5 |
+| 10 | win | 251.0 | 85.3 | 0/4 |
+| 11 | win | 276.0 | 83.4 | 0/5 |
+| 12 | death | 80.1 | 70.0 | 3/5 |
+| 13 | death | 106.2 | 63.2 | 4/5 |
+| 14 | win | 145.6 | 89.2 | 0/3 |
+| 15 | timeout | 299.7 | 63.5 | 1/4 |
+| 16 | timeout | 299.7 | 75.6 | 1/5 |
+| 17 | win | 282.4 | 81.4 | 0/5 |
+| 18 | death | 72.3 | 84.1 | 1/3 |
+| 19 | win | 140.6 | 79.9 | 0/5 |
+| 20 | death | 216.9 | 72.6 | 1/3 |
+| 21 | win | 223.2 | 76.0 | 0/3 |
+| 22 | timeout | 299.7 | 83.8 | 1/3 |
+| 23 | death | 93.3 | 83.0 | 3/5 |
+| 24 | timeout | 299.7 | 79.0 | 2/5 |
+| 25 | win | 128.3 | 89.4 | 0/4 |
+| 26 | win | 286.2 | 92.1 | 0/3 |
+| 27 | timeout | 299.7 | 71.1 | 2/4 |
+| 28 | win | 217.9 | 86.1 | 0/5 |
+| 29 | death | 25.5 | 91.7 | 4/4 |
+| 30 | death | 56.7 | 83.7 | 3/5 |
+| 31 | win | 114.7 | 86.8 | 0/5 |
+| 32 | win | 94.4 | 93.3 | 0/3 |
+| 33 | timeout | 299.7 | 52.9 | 2/5 |
+| 34 | win | 188.6 | 90.6 | 0/5 |
+| 35 | win | 264.8 | 88.8 | 0/3 |
+| 36 | death | 151.3 | 80.2 | 2/3 |
+| 37 | win | 223.8 | 85.5 | 0/3 |
+| 38 | win | 193.9 | 88.4 | 0/5 |
+| 39 | win | 161.6 | 90.7 | 0/3 |
+| 40 | death | 172.0 | 87.5 | 1/5 |
+
+
+## Batch 2026-08-26 15:43:50 — Phase 4 sim batch v12 RE-RUN after the flank fix (flank applied outside the goal-pull gate, range 430->260): spawn floor 0 with no anchors, corruption-born spawns, Keeper enrage, capstones + focus dividend, bot warden flank
+
+`runs=40 seed=1 cap=300s terraform=true skills=1,0.6,0.3`
+
+### skill=1 — win 37/40 (deaths 1, timeouts 2) | win time min/med/max 59.5/101.6/270.2s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 85.3 | 95.7 | 0/4 |
+| 2 | win | 116.5 | 87.0 | 0/5 |
+| 3 | win | 184.8 | 80.5 | 0/5 |
+| 4 | win | 227.8 | 73.1 | 0/5 |
+| 5 | win | 95.7 | 88.3 | 0/3 |
+| 6 | win | 61.1 | 96.9 | 0/3 |
+| 7 | win | 204.8 | 80.1 | 0/4 |
+| 8 | timeout | 299.8 | 74.6 | 3/4 |
+| 9 | win | 152.8 | 85.7 | 0/5 |
+| 10 | win | 91.2 | 90.1 | 0/4 |
+| 11 | win | 90.7 | 87.7 | 0/5 |
+| 12 | win | 216.0 | 85.3 | 0/5 |
+| 13 | win | 270.2 | 78.3 | 0/5 |
+| 14 | win | 76.5 | 94.1 | 0/3 |
+| 15 | timeout | 299.7 | 66.9 | 2/4 |
+| 16 | death | 135.3 | 78.6 | 1/5 |
+| 17 | win | 81.6 | 88.6 | 0/5 |
+| 18 | win | 133.3 | 89.0 | 0/3 |
+| 19 | win | 69.9 | 92.1 | 0/5 |
+| 20 | win | 189.6 | 89.2 | 0/3 |
+| 21 | win | 82.4 | 81.7 | 0/3 |
+| 22 | win | 212.0 | 83.1 | 0/3 |
+| 23 | win | 79.5 | 92.8 | 0/5 |
+| 24 | win | 151.8 | 88.5 | 0/5 |
+| 25 | win | 82.9 | 89.4 | 0/4 |
+| 26 | win | 116.3 | 94.0 | 0/3 |
+| 27 | win | 177.1 | 81.9 | 0/4 |
+| 28 | win | 126.9 | 87.0 | 0/5 |
+| 29 | win | 92.8 | 87.5 | 0/4 |
+| 30 | win | 165.6 | 89.5 | 0/5 |
+| 31 | win | 68.0 | 92.6 | 0/5 |
+| 32 | win | 59.5 | 96.3 | 0/3 |
+| 33 | win | 132.0 | 77.2 | 0/5 |
+| 34 | win | 93.9 | 95.9 | 0/5 |
+| 35 | win | 101.6 | 89.9 | 0/3 |
+| 36 | win | 69.3 | 94.9 | 0/3 |
+| 37 | win | 120.0 | 86.5 | 0/3 |
+| 38 | win | 117.6 | 87.0 | 0/5 |
+| 39 | win | 65.9 | 93.5 | 0/3 |
+| 40 | win | 80.5 | 94.4 | 0/5 |
+
+### skill=0.6 — win 27/40 (deaths 0, timeouts 13) | win time min/med/max 70.7/126.7/273.9s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 120.5 | 89.8 | 0/4 |
+| 2 | win | 268.6 | 76.0 | 0/5 |
+| 3 | timeout | 299.7 | 84.8 | 2/5 |
+| 4 | timeout | 299.7 | 69.4 | 1/5 |
+| 5 | win | 189.9 | 84.5 | 0/3 |
+| 6 | win | 123.2 | 87.9 | 0/3 |
+| 7 | timeout | 299.7 | 84.8 | 1/4 |
+| 8 | win | 264.6 | 83.5 | 0/4 |
+| 9 | timeout | 299.7 | 68.8 | 1/5 |
+| 10 | win | 220.8 | 85.9 | 0/4 |
+| 11 | win | 135.2 | 81.1 | 0/5 |
+| 12 | win | 273.9 | 72.6 | 0/5 |
+| 13 | win | 137.1 | 77.1 | 0/5 |
+| 14 | win | 117.9 | 88.9 | 0/3 |
+| 15 | timeout | 299.7 | 71.2 | 1/4 |
+| 16 | win | 249.1 | 82.8 | 0/5 |
+| 17 | win | 117.6 | 80.6 | 0/5 |
+| 18 | win | 204.6 | 86.1 | 0/3 |
+| 19 | win | 126.7 | 82.3 | 0/5 |
+| 20 | timeout | 299.8 | 80.1 | 1/3 |
+| 21 | win | 113.9 | 82.7 | 0/3 |
+| 22 | timeout | 299.8 | 76.6 | 1/3 |
+| 23 | win | 70.7 | 90.5 | 0/5 |
+| 24 | win | 253.1 | 72.0 | 0/5 |
+| 25 | win | 77.6 | 89.8 | 0/4 |
+| 26 | timeout | 299.8 | 88.5 | 1/3 |
+| 27 | timeout | 299.7 | 81.8 | 1/4 |
+| 28 | win | 189.4 | 85.3 | 0/5 |
+| 29 | timeout | 299.7 | 76.8 | 1/4 |
+| 30 | timeout | 299.7 | 78.3 | 1/5 |
+| 31 | win | 120.5 | 87.5 | 0/5 |
+| 32 | win | 120.8 | 92.6 | 0/3 |
+| 33 | timeout | 299.7 | 65.4 | 2/5 |
+| 34 | win | 87.7 | 93.2 | 0/5 |
+| 35 | win | 88.3 | 92.2 | 0/3 |
+| 36 | timeout | 299.8 | 75.8 | 2/3 |
+| 37 | win | 157.9 | 84.8 | 0/3 |
+| 38 | win | 111.5 | 79.0 | 0/5 |
+| 39 | win | 116.3 | 91.4 | 0/3 |
+| 40 | win | 203.5 | 91.0 | 0/5 |
+
+### skill=0.3 — win 20/40 (deaths 7, timeouts 13) | win time min/med/max 94.4/207.2/294.7s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | timeout | 299.7 | 88.2 | 2/4 |
+| 2 | death | 118.6 | 62.7 | 3/5 |
+| 3 | timeout | 299.7 | 73.0 | 2/5 |
+| 4 | timeout | 299.7 | 68.0 | 0/5 |
+| 5 | win | 105.9 | 87.0 | 0/3 |
+| 6 | win | 141.9 | 87.4 | 0/3 |
+| 7 | win | 266.4 | 80.2 | 0/4 |
+| 8 | timeout | 299.8 | 83.1 | 1/4 |
+| 9 | timeout | 299.8 | 80.7 | 2/5 |
+| 10 | timeout | 299.7 | 85.5 | 1/4 |
+| 11 | timeout | 299.7 | 83.1 | 1/5 |
+| 12 | death | 80.1 | 70.0 | 3/5 |
+| 13 | win | 274.4 | 71.8 | 0/5 |
+| 14 | win | 225.4 | 88.9 | 0/3 |
+| 15 | timeout | 299.7 | 61.4 | 2/4 |
+| 16 | timeout | 299.6 | 78.3 | 1/5 |
+| 17 | timeout | 299.7 | 74.7 | 1/5 |
+| 18 | death | 72.3 | 84.1 | 1/3 |
+| 19 | win | 130.1 | 79.4 | 0/5 |
+| 20 | win | 260.3 | 77.5 | 0/3 |
+| 21 | death | 121.9 | 71.7 | 2/3 |
+| 22 | win | 294.7 | 89.1 | 0/3 |
+| 23 | death | 93.3 | 83.0 | 3/5 |
+| 24 | win | 283.0 | 80.7 | 0/5 |
+| 25 | win | 145.9 | 88.9 | 0/4 |
+| 26 | timeout | 299.8 | 86.9 | 1/3 |
+| 27 | timeout | 299.6 | 75.7 | 1/4 |
+| 28 | win | 207.2 | 86.1 | 0/5 |
+| 29 | death | 25.5 | 91.7 | 4/4 |
+| 30 | death | 56.7 | 83.7 | 3/5 |
+| 31 | win | 114.7 | 86.8 | 0/5 |
+| 32 | win | 94.4 | 93.3 | 0/3 |
+| 33 | timeout | 299.7 | 52.6 | 3/5 |
+| 34 | win | 188.6 | 90.6 | 0/5 |
+| 35 | win | 215.8 | 86.7 | 0/3 |
+| 36 | win | 235.8 | 83.7 | 0/3 |
+| 37 | win | 177.1 | 83.7 | 0/3 |
+| 38 | win | 214.4 | 86.3 | 0/5 |
+| 39 | win | 183.5 | 92.1 | 0/3 |
+| 40 | win | 167.0 | 89.3 | 0/5 |
+
+
+## Batch 2026-08-26 15:51:22 — Phase 4 sim batch v12 FINAL: spawn floor 0 with no anchors, corruption-born spawns, Keeper enrage, capstones + focus dividend; bot retuned for born spawns (soft objective pull, siege gate 420->260, warden flank outside the gate)
+
+`runs=40 seed=1 cap=300s terraform=true skills=1,0.6,0.3`
+
+### skill=1 — win 39/40 (deaths 1, timeouts 0) | win time min/med/max 49.3/76.5/267.8s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 82.1 | 96.5 | 0/4 |
+| 2 | win | 104.0 | 88.1 | 0/5 |
+| 3 | win | 170.7 | 91.3 | 0/5 |
+| 4 | win | 267.8 | 71.0 | 0/5 |
+| 5 | win | 57.1 | 93.7 | 0/3 |
+| 6 | win | 82.1 | 95.7 | 0/3 |
+| 7 | win | 131.5 | 87.4 | 0/4 |
+| 8 | win | 216.8 | 85.1 | 0/4 |
+| 9 | win | 64.8 | 95.2 | 0/5 |
+| 10 | win | 67.7 | 94.2 | 0/4 |
+| 11 | win | 78.1 | 91.8 | 0/5 |
+| 12 | win | 170.7 | 81.8 | 0/5 |
+| 13 | win | 92.0 | 85.2 | 0/5 |
+| 14 | win | 49.3 | 95.9 | 0/3 |
+| 15 | win | 134.7 | 84.7 | 0/4 |
+| 16 | win | 240.6 | 88.6 | 0/5 |
+| 17 | win | 68.0 | 90.3 | 0/5 |
+| 18 | win | 98.4 | 88.3 | 0/3 |
+| 19 | win | 68.8 | 92.0 | 0/5 |
+| 20 | win | 89.3 | 91.4 | 0/3 |
+| 21 | win | 68.5 | 87.8 | 0/3 |
+| 22 | win | 82.9 | 91.0 | 0/3 |
+| 23 | win | 60.8 | 93.6 | 0/5 |
+| 24 | win | 100.8 | 89.3 | 0/5 |
+| 25 | win | 56.5 | 95.0 | 0/4 |
+| 26 | win | 55.5 | 97.8 | 0/3 |
+| 27 | death | 83.6 | 84.0 | 1/4 |
+| 28 | win | 61.6 | 93.1 | 0/5 |
+| 29 | win | 63.5 | 94.0 | 0/4 |
+| 30 | win | 199.8 | 87.7 | 0/5 |
+| 31 | win | 76.5 | 93.3 | 0/5 |
+| 32 | win | 56.3 | 97.1 | 0/3 |
+| 33 | win | 129.3 | 76.9 | 0/5 |
+| 34 | win | 64.8 | 97.4 | 0/5 |
+| 35 | win | 55.2 | 96.6 | 0/3 |
+| 36 | win | 64.3 | 95.4 | 0/3 |
+| 37 | win | 62.9 | 90.4 | 0/3 |
+| 38 | win | 71.7 | 91.1 | 0/5 |
+| 39 | win | 70.1 | 94.8 | 0/3 |
+| 40 | win | 76.8 | 95.8 | 0/5 |
+
+### skill=0.6 — win 35/40 (deaths 3, timeouts 2) | win time min/med/max 58.7/134.7/286.2s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 188.8 | 88.9 | 0/4 |
+| 2 | win | 215.0 | 83.4 | 0/5 |
+| 3 | win | 268.0 | 79.0 | 0/5 |
+| 4 | win | 212.0 | 70.2 | 0/5 |
+| 5 | win | 74.1 | 92.3 | 0/3 |
+| 6 | win | 132.0 | 87.0 | 0/3 |
+| 7 | win | 166.7 | 80.0 | 0/4 |
+| 8 | death | 94.5 | 76.6 | 4/4 |
+| 9 | win | 128.3 | 84.0 | 0/5 |
+| 10 | win | 151.5 | 86.8 | 0/4 |
+| 11 | win | 161.9 | 89.0 | 0/5 |
+| 12 | win | 126.7 | 79.9 | 0/5 |
+| 13 | win | 153.9 | 76.4 | 0/5 |
+| 14 | win | 88.3 | 92.9 | 0/3 |
+| 15 | win | 286.2 | 80.6 | 0/4 |
+| 16 | timeout | 299.7 | 82.0 | 1/5 |
+| 17 | death | 66.4 | 84.7 | 2/5 |
+| 18 | win | 246.7 | 85.5 | 0/3 |
+| 19 | win | 94.1 | 86.4 | 0/5 |
+| 20 | timeout | 299.7 | 75.9 | 1/3 |
+| 21 | death | 62.6 | 83.7 | 1/3 |
+| 22 | win | 136.8 | 90.2 | 0/3 |
+| 23 | win | 77.9 | 90.7 | 0/5 |
+| 24 | win | 187.5 | 86.5 | 0/5 |
+| 25 | win | 58.7 | 92.7 | 0/4 |
+| 26 | win | 143.8 | 94.7 | 0/3 |
+| 27 | win | 228.0 | 82.2 | 0/4 |
+| 28 | win | 114.9 | 87.3 | 0/5 |
+| 29 | win | 134.7 | 88.5 | 0/4 |
+| 30 | win | 275.8 | 89.8 | 0/5 |
+| 31 | win | 87.7 | 89.8 | 0/5 |
+| 32 | win | 76.0 | 95.2 | 0/3 |
+| 33 | win | 195.0 | 72.8 | 0/5 |
+| 34 | win | 70.4 | 96.7 | 0/5 |
+| 35 | win | 69.1 | 94.9 | 0/3 |
+| 36 | win | 178.4 | 81.7 | 0/3 |
+| 37 | win | 73.1 | 88.7 | 0/3 |
+| 38 | win | 72.3 | 94.1 | 0/5 |
+| 39 | win | 125.3 | 91.2 | 0/3 |
+| 40 | win | 105.9 | 92.4 | 0/5 |
+
+### skill=0.3 — win 30/40 (deaths 5, timeouts 5) | win time min/med/max 68.8/160.8/297.9s
+
+| seed | result | t (s) | clean% | anchors left |
+|---|---|---|---|---|
+| 1 | win | 157.4 | 89.9 | 0/4 |
+| 2 | timeout | 299.7 | 75.7 | 1/5 |
+| 3 | death | 119.6 | 69.0 | 3/5 |
+| 4 | timeout | 299.7 | 67.1 | 2/5 |
+| 5 | win | 96.3 | 87.4 | 0/3 |
+| 6 | win | 160.8 | 87.1 | 0/3 |
+| 7 | win | 229.1 | 82.1 | 0/4 |
+| 8 | death | 104.3 | 77.5 | 3/4 |
+| 9 | win | 132.3 | 83.5 | 0/5 |
+| 10 | win | 165.6 | 84.8 | 0/4 |
+| 11 | win | 215.8 | 87.6 | 0/5 |
+| 12 | timeout | 299.8 | 58.0 | 2/5 |
+| 13 | death | 81.6 | 71.8 | 3/5 |
+| 14 | win | 137.4 | 89.0 | 0/3 |
+| 15 | timeout | 299.7 | 66.1 | 2/4 |
+| 16 | timeout | 299.7 | 72.5 | 1/5 |
+| 17 | win | 116.8 | 82.7 | 0/5 |
+| 18 | win | 189.9 | 88.1 | 0/3 |
+| 19 | win | 102.7 | 87.2 | 0/5 |
+| 20 | win | 266.7 | 87.3 | 0/3 |
+| 21 | win | 164.3 | 78.6 | 0/3 |
+| 22 | death | 52.9 | 86.8 | 2/3 |
+| 23 | win | 106.7 | 84.4 | 0/5 |
+| 24 | win | 269.4 | 76.3 | 0/5 |
+| 25 | win | 285.1 | 79.4 | 0/4 |
+| 26 | win | 130.7 | 94.1 | 0/3 |
+| 27 | win | 297.9 | 82.1 | 0/4 |
+| 28 | win | 165.9 | 85.3 | 0/5 |
+| 29 | win | 144.8 | 79.3 | 0/4 |
+| 30 | win | 297.4 | 91.5 | 0/5 |
+| 31 | win | 125.3 | 87.5 | 0/5 |
+| 32 | win | 68.8 | 93.9 | 0/3 |
+| 33 | win | 256.6 | 70.3 | 0/5 |
+| 34 | win | 112.8 | 92.3 | 0/5 |
+| 35 | win | 121.9 | 88.1 | 0/3 |
+| 36 | win | 121.1 | 87.2 | 0/3 |
+| 37 | death | 66.1 | 80.0 | 2/3 |
+| 38 | win | 232.0 | 74.3 | 0/5 |
+| 39 | win | 120.8 | 92.1 | 0/3 |
+| 40 | win | 218.7 | 89.9 | 0/5 |
+
+
+### Addendum 2026-08-26 (3) — the Phase 4 batch, and what it taught about the bot
+
+Three batches above, same seeds, same cap, in order:
+
+| | skill 1 | skill 0.6 | skill 0.3 |
+|---|---|---|---|
+| committed v12 baseline (40 seeds) | 39/40 | 33/40 | 21/40 |
+| 15:38 — all five sim changes + warden flank | 37/40 | **21/40** (16 t) | 20/40 |
+| 15:43 — after the flank fix | 37/40 | 27/40 (13 t) | 20/40 |
+| 15:51 — after the bot retune | **39/40** (med 76.5 s) | **35/40** (med 134.7 s) | **30/40** (med 160.8 s) |
+
+**The 0.6 collapse was an interaction, not a change.** Isolated at skill 0.6 on
+seeds 1-20 (baseline 15/20): corruption-born spawns alone 15/20, warden flank
+alone 16/20, neither 17/20 — and **both together 10/20**. On seeds 21-40
+(baseline 18/20): neither 19/20, flank alone 18/20, born alone 15/20, both 13/20.
+
+**Root cause: the bot's objective logic assumed enemies spawn at the map rim.**
+Two hard gates, both written when that was true and both nearly always shut once
+the blight births enemies where the player is working:
+
+1. `mag < 0.15` — the goal pull only engaged when *nothing* was urgent. Folding
+   the new flank term into the same accumulator made it worse: a warden anywhere
+   within 430 px switched off the anchor pull entirely. Instrumented over three
+   300 s timeouts, the bot was inside anchor hunt range for only 9 / 14 / 24% of
+   the run and finished with 76-88% clean ground and an anchor still standing.
+2. `anchorEnemyFree: 420` — it would only *fire* on an anchor with no enemy
+   inside 420 px. Of the little time it did spend in range, that gate was shut
+   50 / 96 / 84% of it. The bot stood next to anchors it never shot.
+
+Fixes (all in `bot.js`, all in this batch): the flank is applied **after** the
+goal gate and its range cut 430 → 260; the goal pull **fades** with pressure
+instead of switching off (`goalSoft 0.6`, `goalFloor 0.3`); the siege gate is
+260 px — "not in my face" instead of "not on my half of the screen".
+
+**Like-for-like, holding the instrument constant** (the new bot on both sides,
+40 seeds):
+
+| skill | old sim (HEAD) | this batch | Δ |
+|---|---|---|---|
+| 1 | 39/40, med 76.0 s | 39/40, med 76.5 s | 0 |
+| 0.6 | 38/40, med 122.4 s | 35/40, med 134.7 s | **-3** |
+| 0.3 | 30/40, med 123.7 s | 30/40, med 160.8 s | 0 |
+
+So the sim batch is neutral at skill 1 and at the floor, and costs 3 wins in 40
+at 0.6 (≈1.6σ) — the real price of corruption-born spawns, which is the one
+change here that adds pressure rather than moving it around. Tried buying it
+back two ways, both rejected on measurement: dropping the `+ anchorCount` spawn
+term was worth +1 in 40 (noise), and pushing the birth distance 400 → 520 px was
+*worse* (34/40, median 155 s) as well as putting the births off-screen, which
+costs the whole point of the change.
+
+**The +9 at skill 0.3 versus the committed baseline is the bot, not the game** —
+old sim with the new bot scores the same 30/40 (5 deaths, 5 timeouts) as the new
+sim does. That also answers the open question from the director-momentum work
+about whether ~50% was the intended low-skill floor: a large part of that floor
+was the instrument's hard objective gate, not the player's hands. Every earlier
+low-skill number in this log was measured with a bot that stopped walking toward
+the objective whenever anything was near it.
+
+Capstone uptake is real, not theoretical (20 seeds at the shipped settings): at
+skill 0.6 the bot finishes with Severance in 12 runs and Wellspring in 10, both
+in 10; at skill 1, where wins come in half the time and the purse never grows
+that far, 5 / 8 / 4. Exactly the shape wanted — a capstone is what a long run
+buys. The focus dividend runs 1.02 to its 1.14 ceiling, median 1.12 at 0.6 and
+1.11 at skill 1, against the old breadth rule's 1.06-1.12: same power band,
+different thing being paid for.

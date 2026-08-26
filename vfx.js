@@ -133,11 +133,17 @@
       game.on('anchorDestroyed', (d) => this._onAnchor(d));
       game.on('bossSpawn',  (d) => { this.banner = { text: 'THE KEEPER', sub: 'the last anchor wakes its keeper', color: '#ff5a7a', life: 2.8, maxLife: 2.8 };
                                      this._ring(d.x, d.y, '#ff5a7a', 220, 0.9); this.zoomPunch = Math.min(1, this.zoomPunch + 0.6); });
+      game.on('bossEnrage', (d) => { this.banner = { text: 'THE KEEPER RAGES', sub: 'half down — it stops pacing itself', color: '#ff5a7a', life: 2.2, maxLife: 2.2 };
+                                     this._ring(d.x, d.y, '#ff5a7a', 150, 0.6); this.zoomPunch = Math.min(1, this.zoomPunch + 0.45); });
       game.on('bossWindup', (d) => this._ring(d.x, d.y, '#ff5a5a', 70, 0.45));
       game.on('bossBurst',  (d) => this._ring(d.x, d.y, '#ff9a5a', 60, 0.3));
       game.on('bossKilled', (d) => { this.banner = { text: 'THE KEEPER FALLS', sub: 'finish the anchor', color: '#ffd27a', life: 2.6, maxLife: 2.6 };
                                      this._burst(d.x, d.y, 40, '#ffd27a', 380, 5, 1.0); this._ring(d.x, d.y, '#ffd27a', 160, 0.7);
                                      this.zoomPunch = Math.min(1, this.zoomPunch + 0.8); });
+      // Severance: the shock is invisible otherwise — one ring at the kill,
+      // sized to the real radius so the capstone's reach is legible.
+      game.on('shatter',    (d) => { this._ring(d.x, d.y, '#ffd27a', d.r, 0.35);
+                                     if (d.struck) this._burst(d.x, d.y, Math.min(12, 3 * d.struck), '#ffd27a', 200, 3, 0.4); });
       game.on('seedLand',   (d) => this._burst(d.x, d.y, 7, '#b07ad6', 110, 2.5, 0.5));
       game.on('dash', () => this._onDash());
       game.on('contact', (d) => this._pulse(d.dmg));

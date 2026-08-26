@@ -73,7 +73,7 @@
       this.enabled = true;
       try { this.enabled = localStorage.getItem(KEY) !== '0'; } catch (e) {}
       // smoothed musical parameters
-      this.p = { intensity: 0.5, clean: 1, hp: 1, boss: 0, register: 0, surge: 0,
+      this.p = { intensity: 0.5, clean: 1, hp: 1, boss: 0, rage: 0, register: 0, surge: 0,
                  rest: 0, phase: 'title' };
       this._pollT = 0;
       this._nextBeat = 0; this._step = 0;
@@ -185,6 +185,10 @@
       if (w && w.livingAnchors) p.register = Math.max(0, this._anchorsTotal - w.livingAnchors());
       p.hpT = g.player ? clamp01(g.player.hp / Math.max(1, g.player.maxHp)) : 1;
       p.bossT = g.boss ? 1 : 0;
+      // The Keeper's sub-50% enrage doubles the drum lane (quarters -> eighths)
+      // and leans on it a little harder. Same threshold the sim emits on, read
+      // off the boss itself so the music cannot drift out of step with it.
+      p.rageT = (g.boss && g.boss.enraged) ? 1 : 0;
       // Rest (experience plan item 17): every anchor is down, so the run's
       // last stretch is tending, not fighting. The ostinato steps back and the
       // breath opens — the calmest minute of the run gets to sound like one.
@@ -198,6 +202,7 @@
       p.clean     += ((p.cleanT != null ? p.cleanT : 1) - p.clean) * k;
       p.hp        += ((p.hpT != null ? p.hpT : 1) - p.hp) * k;
       p.boss      += ((p.bossT || 0) - p.boss) * k;
+      p.rage      += ((p.rageT || 0) - p.rage) * k;
       p.rest      += ((p.restT || 0) - p.rest) * k;
       p.surge      = Math.max(0, p.surge - dt / 6);
     }
@@ -247,7 +252,7 @@
       const dangerG = playing ? clamp01((0.4 - p.hp) / 0.4) * 0.8 + p.boss * 0.6 + dark * dark * 0.3
                               : (p.phase === 'gameover' ? 0.9 : 0);
       L.danger.gain.setTargetAtTime(Math.min(1.2, dangerG), now, 0.4);
-      L.drum.gain.setTargetAtTime(playing ? p.boss : 0, now, tc);
+      L.drum.gain.setTargetAtTime(playing ? p.boss * (1 + 0.3 * p.rage) : 0, now, tc);
       // detune the golden drone as HP drops: the wound sharpens
       this.droneGold.osc.detune.setTargetAtTime((1 - p.hp) * 30, now, 0.5);
 
@@ -281,8 +286,10 @@
         const accent = (s === 0 || s === 4) ? 1 : 0.7;
         this._pluck(t0, degHz(reg + OSTINATO[s]), 0.07 * accent, eighth * PHI, L.pulse);
       }
-      // drum: quarter notes under the Guardian; extra 8th at high intensity
-      if (p.boss > 0.05 && (s % 2 === 0 || (p.intensity > 0.8 && s === 7))) this._thump(t0, L.drum);
+      // drum: quarter notes under the Guardian, every 8th once it enrages;
+      // extra 8th at high intensity before that
+      if (p.boss > 0.05 && (p.rage > 0.5 || s % 2 === 0 || (p.intensity > 0.8 && s === 7)))
+        this._thump(t0, L.drum);
 
       // melody: random walk, density = intensity (tree screen: sparse & slow)
       const tree = p.phase === 'tree';

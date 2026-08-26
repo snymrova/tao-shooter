@@ -36,7 +36,7 @@
  *   Game, Projectile, Enemy, Player, Spawner, FloatText, NullView,
  *   seedRNG, resetRNG, seedFx, resetFx, rngCalls, hashState, mulberry32,
  *   rand, fxrand, clamp, dist2,
- *   SKILL_DEFS, nodeCost, SKILL_CATS, ALL_CATS, ENEMY_TYPES, HUES,
+ *   SKILL_DEFS, nodeCost, nodeLocked, catLevels, CAPSTONE_REQ, SKILL_CATS, ALL_CATS, ENEMY_TYPES, HUES,
  *   TOOLS, TOOL_BY_ID, VIEW_W, VIEW_H, WIN_THRESHOLD, TAU, SIM_VERSION
  * ========================================================================== */
 (function () {
@@ -58,7 +58,8 @@ const REBIRTH_RADIUS     = 360;     // px: range of the Rebirth spread-resistanc
 // (enemy stats, spawn rules, skill math, RNG usage). Replay tokens carry this; a
 // mismatch means an old token would re-sim WRONG, so the renderer refuses it
 // instead of producing a garbage clip. (CQ3)
-const SIM_VERSION = 12;  // Phase 4 sim batch: corruption+lava explosion guard fixed (was dead code)
+const SIM_VERSION = 12;  // Phase 4 sim batch: lava+corruption guard, anchorless spawn floor,
+                         // corruption-born spawns, Keeper enrage, capstones + focus dividend
 
 // ---------- RNG ----------
 // mulberry32 — tiny, fast, seedable PRNG. ONE implementation; both the SIM
@@ -131,9 +132,11 @@ function moveEntity(game, ent, dx, dy) {
 }
 
 // ---------- Skill tree definition ----------
-// `cat` groups nodes (offense / sustain / mobility). Investing across multiple
-// categories grants a "diversity dividend" (see applySkills) — spreading is
-// objectively rewarded, not just flavor.
+// `cat` groups nodes (offense / sustain / mobility). Depth in ONE category pays
+// a "focus dividend" (see applySkills) and unlocks that category's capstone; a
+// single point spent outside it pays a flat bonus on top. Committing is
+// objectively rewarded, not just flavor — and so is leaving one door open.
+const CAPSTONE_REQ = 3;   // levels in a category before its capstone opens
 const SKILL_DEFS = [
   { id:'edge',  glyph:'⚔', name:'Severing Edge', desc:'+6 projectile damage', cat:'offense',
     baseCost:14, costStep:10, max:5 },
@@ -158,10 +161,36 @@ const SKILL_DEFS = [
     baseCost:20, costStep:16, max:3 },
   { id:'siphon', glyph:'💎', name:'Siphon', desc:'Clean zones generate +50% resources', cat:'mobility',
     baseCost:16, costStep:12, max:4 },
+  // Capstones (Phase 4 — build identity). Each needs CAPSTONE_REQ levels
+  // already spent in its OWN category, so it is the end of a commitment rather
+  // than one more thing to sprinkle: one level, no repeat, and dear enough that
+  // buying it is the run's statement about what kind of player you were.
+  { id:'severance',  glyph:'❋', name:'Severance', desc:'Kills shock everything within 90 px for 26', cat:'offense',
+    baseCost:64, costStep:0, max:1, req:CAPSTONE_REQ },
+  { id:'wellspring', glyph:'⛲', name:'Wellspring', desc:'Clean ground under you restores 2 HP/s', cat:'sustain',
+    baseCost:58, costStep:0, max:1, req:CAPSTONE_REQ },
 ];
 const nodeCost = (def, lvl) => def.baseCost + def.costStep * lvl;
 const SKILL_CATS = { offense:'#e07a5f', sustain:'#5fce7a', mobility:'#4fd6ff' };
 const ALL_CATS = Array.from(new Set(SKILL_DEFS.map(d => d.cat)));
+// Capstone gating + the focus dividend. Both read the same number — levels
+// spent in one category — so the tree says one thing in two places: go deep.
+// Calibrated to be roughly POWER-NEUTRAL against the old breadth rule it
+// replaces (+6% per extra category touched, so 1.06 for two and 1.12 for
+// three), which is what keeps this change a change of SHAPE rather than a
+// stealth damage buff the batch would then have to untangle. Measured over the
+// bot's actual builds: seeds 1/2/3/5 move 1.12/1.12/1.06/1.06 -> 1.10/1.13/
+// 1.10/1.09. Shallow spreads lose a little, committed builds gain a little.
+const DIVIDEND_DEPTH  = 0.01;  // damage per level in the deepest category...
+const DIVIDEND_CAP    = 10;    // ...counted up to here (+10%)
+const DIVIDEND_SPLASH = 0.04;  // ...plus this for a single point outside it
+const SHATTER_DMG     = 26;    // Severance: damage the shock deals
+const SHATTER_RADIUS  = 90;    // px
+const WELLSPRING_HPS  = 2;     // HP/s on clean, non-draining ground
+// Levels spent in one category, and whether a node's requirement is unmet.
+const catLevels = (skills, cat) =>
+  SKILL_DEFS.reduce((n, d) => d.cat === cat ? n + (skills[d.id] || 0) : n, 0);
+const nodeLocked = (def, skills) => !!def.req && catLevels(skills, def.cat) < def.req;
 
 // ---------- Terraforming tool definitions ----------
 // Each tool maps to a tile type and costs resources (or health) to apply.
@@ -226,6 +255,23 @@ const SPITTER_CD = [4.0, 5.4];  // s between seeds
 const GUARDIAN_CHARGE_CD = 3.6; // s between charges (windup 0.45 s, dash 0.4 s)
 const GUARDIAN_BURST_CD  = 4.6; // s between radial bursts (12 shots)
 const GUARDIAN_FIGHT_S   = 22;  // target seconds of sustained player fire to kill it
+// Sub-50% the Keeper stops pacing itself: charges and bursts come faster, it
+// moves harder, and the burst goes from 12 shots to 15. One threshold, one
+// emit ('bossEnrage'), so the music and the vfx can turn at the same instant.
+const GUARDIAN_ENRAGE_HP    = 0.5;
+const GUARDIAN_ENRAGE_CHARGE = 0.62;  // x charge cooldown
+const GUARDIAN_ENRAGE_BURST  = 0.68;  // x burst cooldown
+const GUARDIAN_ENRAGE_SPEED  = 1.18;  // x stalk speed
+const GUARDIAN_ENRAGE_SHOTS  = 15;    // radial shots (12 normally)
+// Enemies are born from the blight (experience plan Phase 4): the spawn drip
+// picks a living corruption tile this far from the player, and only falls back
+// to a map edge when the sampler comes up empty.
+const SPAWN_CORRUPT_DIST  = 400;  // px: minimum distance from the player. Tried
+                                  // 520 to soften the extra local pressure: worse
+                                  // (34/40 vs 35/40 at skill 0.6, median 155 s vs
+                                  // 135 s). Births that land off-screen cost the
+                                  // whole point of the change and buy nothing.
+const SPAWN_CORRUPT_TRIES = 10;   // rejection-sampling budget (rng draws)
 const HUES = ['#e0524f', '#4fa3e0', '#5fce7a', '#b07ad6']; // fire / ice / poison / void
 
 // ============================================================
@@ -317,6 +363,7 @@ class Enemy {
       this.boss = true;
       this.chargeCd = GUARDIAN_CHARGE_CD * 0.6;   // first charge comes early
       this.burstCd = GUARDIAN_BURST_CD;
+      this.enraged = false;                       // flips once, sub-50% HP
       this.windup = 0; this.dashT = 0; this.dashX = 0; this.dashY = 0;
     }
   }
@@ -409,6 +456,18 @@ class Enemy {
   // Guardian: stalk -> windup (telegraph, stands still) -> charge (dash at the
   // player's position when the windup began) ; radial burst on its own clock.
   _updateGuardian(dt, game, d, ux, uy, speedMul) {
+    // Sub-50% it stops pacing itself: one threshold, one emit, and everything
+    // downstream (music's drum lane, vfx, the HUD ring) turns on that instant.
+    // The next charge is pulled in so the turn is felt, not just heard.
+    if (!this.enraged && this.hp <= this.maxHp * GUARDIAN_ENRAGE_HP) {
+      this.enraged = true;
+      this.chargeCd = Math.min(this.chargeCd, 0.7);
+      game.shake = Math.max(game.shake, 10);
+      game.emit('bossEnrage', { x: this.x, y: this.y, hp: this.hp, maxHp: this.maxHp });
+    }
+    if (this.enraged) speedMul *= GUARDIAN_ENRAGE_SPEED;
+    const rageC = this.enraged ? GUARDIAN_ENRAGE_CHARGE : 1;
+    const rageB = this.enraged ? GUARDIAN_ENRAGE_BURST : 1;
     if (this.dashT > 0) {
       this.dashT -= dt;
       moveEntity(game, this, this.dashX * this.speed * 4.2 * dt, this.dashY * this.speed * 4.2 * dt);
@@ -429,15 +488,15 @@ class Enemy {
                              (mvy/m) * this.speed * speedMul * dt);
       this.chargeCd -= dt;
       if (this.chargeCd <= 0 && d < 520) {
-        this.chargeCd = GUARDIAN_CHARGE_CD + rand(-0.4, 0.4);
+        this.chargeCd = (GUARDIAN_CHARGE_CD + rand(-0.4, 0.4)) * rageC;
         this.windup = 0.45;
         game.emit('bossWindup', { x: this.x, y: this.y });
       }
     }
     this.burstCd -= dt;
     if (this.burstCd <= 0) {
-      this.burstCd = GUARDIAN_BURST_CD;
-      const n = 12, base = rand(0, TAU), sp = 210;
+      this.burstCd = GUARDIAN_BURST_CD * rageB;
+      const n = this.enraged ? GUARDIAN_ENRAGE_SHOTS : 12, base = rand(0, TAU), sp = 210;
       for (let i = 0; i < n; i++) {
         const a = base + i * TAU / n;
         const shot = new Projectile(this.x, this.y, Math.cos(a)*sp, Math.sin(a)*sp,
@@ -542,6 +601,8 @@ class Player {
     this.projectiles = 1;
     this.dashCd = 2.0;
     this.lifesteal = 0;
+    this.shatter = 0;      // Severance capstone: kill shock damage
+    this.regen = 0;        // Wellspring capstone: HP/s on clean ground
     this.crit = 0;
     this.diversity = 1;
     this.speed = 250;
@@ -554,9 +615,22 @@ class Player {
     this._terrainTick = 0;
   }
   applySkills(skills, healDelta) {
-    const cats = new Set();
-    SKILL_DEFS.forEach(d => { if (skills[d.id] > 0) cats.add(d.cat); });
-    this.diversity = 1 + 0.06 * Math.max(0, cats.size - 1);
+    // Focus dividend (Phase 4). The old rule paid +6% per extra category
+    // touched, so the arithmetic optimum was the same shallow 1/1/1 spread in
+    // every run and no build had a shape. This one pays for DEPTH in a single
+    // category and adds a flat bonus for exactly one point spent outside it:
+    // commit, but stay open. Ties resolve by ALL_CATS order, which is fixed by
+    // SKILL_DEFS — no set iteration order reaches the sim.
+    const byCat = {};
+    let total = 0;
+    for (const d of SKILL_DEFS) {
+      const l = skills[d.id] || 0;
+      if (l > 0) { byCat[d.cat] = (byCat[d.cat] || 0) + l; total += l; }
+    }
+    let deep = 0;
+    for (const c of ALL_CATS) if ((byCat[c] || 0) > deep) deep = byCat[c];
+    this.diversity = 1 + DIVIDEND_DEPTH * Math.min(deep, DIVIDEND_CAP)
+                       + (total > deep ? DIVIDEND_SPLASH : 0);
 
     this.power     = (10 + 6 * skills.edge) * this.diversity;
     this.projectiles = 1 + skills.twin;
@@ -568,6 +642,9 @@ class Player {
     this.hp = clamp(this.hp, 0, this.maxHp);
     this.dashCd    = 2.0 * Math.pow(0.88, skills.step);
     this.lifesteal = 4 * skills.tan;
+    // capstones
+    this.shatter   = skills.severance ? SHATTER_DMG : 0;
+    this.regen     = skills.wellspring ? WELLSPRING_HPS : 0;
   }
   update(dt, input, game) {
     let mx = (input.keys.d?1:0) - (input.keys.a?1:0);
@@ -594,6 +671,13 @@ class Player {
         game.emit('terrainDamage', { dmg: +this._terrainAcc.toFixed(2), hp: this.hp });
         this._terrainAcc = 0; this._terrainTick = 0;
       }
+    }
+
+    // ---- Wellspring: clean ground gives back ----
+    // Draining tiles are never clean, so the heal and the drain can never fight
+    // over the same tile: this only runs where the player already did the work.
+    if (this.regen > 0 && fx && fx.hpDrain === 0 && !fx.solid && this.hp > 0 && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + this.regen * dt);
     }
 
     const adx = input.mouseX - this.x, ady = input.mouseY - this.y;
@@ -690,6 +774,17 @@ class Spawner {
     let x = roll * total;
     for (const e of w) { x -= e[1]; if (x <= 0) return e[0]; }
     return w[w.length - 1][0];
+  }
+  // Corruption-born placement: a living corruption tile >= SPAWN_CORRUPT_DIST
+  // from the player, else the edge. The blight visibly births its symptoms —
+  // and clearing ground pushes the spawns back out to the rim where they
+  // started. Chaos surges deliberately keep using spawnPos(): a surge arriving
+  // from outside the map is the event reading as an invasion, not a bloom.
+  static spawnFromCorruption(world, px, py) {
+    const at = (world && world.sampleCorruption)
+      ? world.sampleCorruption(RNG, px, py, SPAWN_CORRUPT_DIST, SPAWN_CORRUPT_TRIES)
+      : null;
+    return at || Spawner.spawnPos();
   }
   static spawnPos() {
     const ww = worldW(), wh = worldH();
@@ -895,6 +990,7 @@ class Game {
     this._newAnchors = 0;
     this._purifiedTiles = 0;
     this._guardianSpawned = false;
+    this._shattering = false;      // Severance re-entry guard (see onKill)
     this.boss = null;
     this._pendingSpawns = [];
 
@@ -997,6 +1093,11 @@ class Game {
   buyNode(def, el) {
     const lvl = this.skills[def.id];
     if (lvl >= def.max) return false;
+    // A capstone stays shut until its category has been committed to.
+    if (nodeLocked(def, this.skills)) {
+      this.view.denyNode && this.view.denyNode(el);
+      return false;
+    }
     const cost = nodeCost(def, lvl);
     if (this.player.tao < cost) {
       this.view.denyNode && this.view.denyNode(el);
@@ -1167,10 +1268,20 @@ class Game {
       const anchorCount = this.world.livingAnchors();
       // spawn rate scales with corruption presence
       const pressure = Math.min(1, corrCount / (this.world.cols * this.world.rows * 0.15));
+      // The +3 floor drops to 0 once every anchor is down: what is left of the
+      // run is tending the ground back to 70% clean, and a floor kept feeding
+      // it enemies out of a map with almost no corruption left to birth them.
+      // Pressure still spawns while real corruption remains, so the coda is
+      // quiet only once the work is nearly done, never free.
+      //
       // anchorCount*1 (was *2): tuned when anchors died in seconds. With shield
       // gating they are long-lived objectives, and *2 meant +10 enemies for the
       // whole run on a 5-anchor map — corruption pressure already scales spawns.
-      const targetCount = Math.round(3 + pressure * cap * 0.7 + anchorCount);
+      // (Tried dropping the term entirely as compensation for corruption-born
+      // spawns, on the theory that an anchor's own blight now defends it: worth
+      // +1 win in 40 at skill 0.6, i.e. nothing. Kept.)
+      const floor = anchorCount === 0 ? 0 : 3;
+      const targetCount = Math.round(floor + pressure * cap * 0.7 + anchorCount);
 
       // ---- chaos events (roadmap step 3): the Director arms them
       // deterministically (state + timers, no RNG); the sim executes here
@@ -1221,8 +1332,8 @@ class Game {
           // ONE RNG draw per spawn regardless of which entries are open, so
           // the roster can grow without reshuffling every later draw.
           const type = Spawner.pickType(pressure, anchorCount, RNG());
-          // spawn near a random corruption tile or edge
-          const [sx, sy] = Spawner.spawnPos();
+          // born from a living corruption tile away from the player, else edge
+          const [sx, sy] = Spawner.spawnFromCorruption(this.world, p.x, p.y);
           const diff = 1 + pressure * 3;  // effective difficulty for enemy scaling
           const e = new Enemy(type, sx, sy, Math.round(diff));
           if (dir) {
@@ -1408,6 +1519,29 @@ class Game {
     }
 
     if (p.lifesteal > 0) { p.hp = clamp(p.hp + p.lifesteal, 0, p.maxHp); }
+
+    // Severance (offense capstone): the kill goes through the crowd. ONE hop —
+    // `_shattering` stops a chain from folding the whole field off a single
+    // shot — and no RNG: the shock never crits, so the stream stays flat and a
+    // capstone purchase cannot shift a replay's draw count. A warden's shield
+    // still applies, measured from the corpse outward: it is a real direction.
+    if (p.shatter > 0 && !this._shattering) {
+      this._shattering = true;
+      const r2 = SHATTER_RADIUS * SHATTER_RADIUS, pool = this.enemyPool;
+      let struck = 0;
+      for (let i = 0; i < pool.count; i++) {
+        const o = pool.items[i];
+        if (o === e || o.dead) continue;
+        if (dist2(o.x, o.y, e.x, e.y) > r2) continue;
+        const dmg = p.shatter * o.shieldMul(o.x - e.x, o.y - e.y);
+        o.hurt(dmg);
+        struck++;
+        this.floats.add(new FloatText(o.x, o.y - o.r, Math.round(dmg) + '', '#ffd27a'));
+        if (o.dead) this.onKill(o);
+      }
+      this._shattering = false;
+      this.emit('shatter', { x: e.x, y: e.y, r: SHATTER_RADIUS, struck });
+    }
     this.shake = Math.max(this.shake, this.combo >= 8 ? 5 : 3);
     this.emit('kill', { etype: e.type, elite: !!e.elite, boss: !!e.boss, tao: gained, x: e.x, y: e.y, combo: this.combo });
 
@@ -1563,7 +1697,8 @@ const api = {
   Game, Projectile, Enemy, Player, Spawner, FloatText, NullView, EntityPool,
   seedRNG, resetRNG, seedFx, resetFx, rngCalls, hashState, mulberry32,
   rand, fxrand, clamp, dist2,
-  SKILL_DEFS, nodeCost, SKILL_CATS, ALL_CATS, ENEMY_TYPES, HUES,
+  SKILL_DEFS, nodeCost, nodeLocked, catLevels, CAPSTONE_REQ, SKILL_CATS, ALL_CATS, ENEMY_TYPES, HUES,
+  DIVIDEND_DEPTH, DIVIDEND_CAP, DIVIDEND_SPLASH,
   TOOLS, TOOL_BY_ID, WEAPON_DEFS,
   VIEW_W, VIEW_H, WIN_THRESHOLD, TAU, SIM_VERSION,
 };

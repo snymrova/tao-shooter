@@ -33,7 +33,14 @@
     leadAim: true,
     // Covers every category, including the zone-control nodes, so batch runs
     // actually exercise the whole tree (and produce a non-zero diversity score).
-    skillPriority: ['vital', 'edge', 'rapid', 'crit', 'twin', 'tan', 'step',
+    // Capstones sit high, right behind survival: the greedy pass buys the first
+    // AFFORDABLE node in this order, and a capstone costs ~4 cheap ranks, so
+    // placing them lower meant the bot dribbled its purse away and never once
+    // bought one across 5 probe seeds. High in the list they get taken the
+    // first time a purse clears 58-64 ☯ — which in practice is only in the
+    // longer runs, exactly where a human's build would also have a shape.
+    skillPriority: ['vital', 'severance', 'wellspring', 'edge', 'rapid', 'crit',
+                    'twin', 'tan', 'step',
                     'siphon', 'rebirth', 'purge', 'fortify'],
     // How often the bot is willing to duck into the skill tree, and how close a
     // threat has to be before it postpones the visit.
@@ -61,6 +68,16 @@
     // movement weights
     wBullet: 2.4,
     wEnemy: 1.5,
+    // Warden flank: a warden blocks 70% of what hits its facing arc, and its
+    // facing turns at 1.7 rad/s — so the answer is to keep circling faster than
+    // it can turn, not to stand and out-damage the shield. The bot used to only
+    // DISCOUNT a head-on warden when picking a target (see _pickTarget), which
+    // made it walk away from wardens instead of beating them, and left the
+    // archetype measured as a stat check in every batch.
+    wFlank: 1.0,
+    flankRange: 260,        // px: engagement range, not "anywhere on screen" (was
+                            // 430, which had the bot circling wardens it was not
+                            // even fighting)
     wWall: 1.1,
     wTerrain: 1.2,
     terrainRange: 80,   // px: sample tiles this far around the player
@@ -85,8 +102,20 @@
     anchorHuntRange: 820,   // px: fire on a living anchor within this range
     anchorSightRange: 900,  // px: an anchor must come this close to be DISCOVERED
                             // (human-like: no map omniscience; once seen, remembered)
-    anchorEnemyFree: 420,   // px: only siege when no enemy is closer than this
-    wAnchor: 0.30,          // pull toward the nearest anchor when nothing is urgent
+    anchorEnemyFree: 260,   // px: only siege when no enemy is closer than this.
+                            // Was 420, tuned when enemies walked in from the rim
+                            // and were rarely that close; with corruption-born
+                            // spawns the gate was shut for 50-96% of the time the
+                            // bot spent inside anchor range (instrumented on the
+                            // 300 s timeouts), so it stood next to an anchor it
+                            // never shot. 260 is "not in my face" instead of
+                            // "not on my half of the screen".
+    wAnchor: 0.30,          // pull toward the nearest anchor
+    // The objective pull fades as threat steering stacks up, but never to zero
+    // (see the `pull` term in _control). goalSoft is where it would reach zero
+    // if it were linear; goalFloor is the share it keeps under any pressure.
+    goalSoft: 0.6,
+    goalFloor: 0.3,
     anchorHpFloor: 0.35,    // hp fraction below which the bot stops advancing
 
     // A* pathfinding for goal seeking (anchors / exploration targets). The
@@ -171,13 +200,14 @@
     // True when it is both worth and safe to duck into the skill tree.
     _wantsTree(game, dt) {
       const defs = root.SKILL_DEFS, nodeCost = root.nodeCost;
+      const locked = root.nodeLocked || (() => false);
       if (!defs || !nodeCost) return false;
       if ((this._shopTimer || 0) < this.cfg.shopInterval) return false;
       // affordable, non-maxed node?
       let affordable = false;
       for (const d of defs) {
         const lvl = game.skills[d.id] || 0;
-        if (lvl < d.max && game.player.tao >= nodeCost(d, lvl)) { affordable = true; break; }
+        if (lvl < d.max && !locked(d, game.skills) && game.player.tao >= nodeCost(d, lvl)) { affordable = true; break; }
       }
       if (!affordable) return false;
       // don't stop to shop with something breathing down our neck
@@ -218,6 +248,7 @@
     _buySkills(game) {
       const defs = root.SKILL_DEFS;
       const nodeCost = root.nodeCost;
+      const locked = root.nodeLocked || (() => false);
       if (!defs || !nodeCost) return;
       const stub = { classList: { add() {}, remove() {} }, offsetWidth: 0 };
       const byId = {};
@@ -231,6 +262,7 @@
           if (!def) continue;
           const lvl = game.skills[def.id] || 0;
           if (lvl >= def.max) continue;
+          if (locked(def, game.skills)) continue;   // capstone: category not committed yet
           const cost = nodeCost(def, lvl);
           if (game.player.tao < cost) continue;
           game.buyNode(def, stub); // pre-checked affordable → deny branch never runs
@@ -287,6 +319,7 @@
       const sk = cfg.skill == null ? 1 : cfg.skill;  // ability knob: aim jitter + dash gate here (latency lives in tick)
       const anchor = this._nearestAnchor(game, p);   // siege objective (may be null)
       let ax = 0, ay = 0;           // accumulated steering (desired velocity dir)
+      let fkx = 0, fky = 0;         // warden flank, applied AFTER the goal gate
       let imminent = false;         // a hit is about to land → consider dash
       let dodgeX = 0, dodgeY = 0;   // direction we want to dash if imminent
 
@@ -323,6 +356,25 @@
         const w = (1 - d / cfg.enemyRange) * (ranged ? 0.6 : 1.0) * (e.boss ? 1.6 : 1.0);
         ax += (dx / d) * w * cfg.wEnemy;
         ay += (dy / d) * w * cfg.wEnemy;
+        // 2b) warden strafe-flank: inside the shield arc, add a tangential push
+        // around it, turning the same way the player already sits off its nose
+        // so the arc is left by the SHORT way round. Falls to zero the moment
+        // the flank succeeds, which leaves the plain repulsion in charge.
+        if (cfg.wFlank > 0 && e.frontShield && e.faceX != null && d < cfg.flankRange) {
+          const sx = dx / d, sy = dy / d;               // warden -> player (dx = p.x - e.x)
+          const dot = sx * e.faceX + sy * e.faceY;       // 1 = dead in front of it
+          const cosArc = Math.cos(e.shieldArc);
+          if (dot > cosArc) {
+            const cross = e.faceX * sy - e.faceY * sx;   // which side of the nose
+            const tx = cross > 0 ? -sy : sy;
+            const ty = cross > 0 ?  sx : -sx;
+            const depth = (dot - cosArc) / (1 - cosArc); // 0 at the rim, 1 dead-on
+            const near = 1 - d / cfg.flankRange;
+            fkx += tx * depth * near * cfg.wFlank;
+            fky += ty * depth * near * cfg.wFlank;
+          }
+        }
+
         const contact = e.r + p.r + cfg.dashEnemyPad;
         if (d < contact && !ranged) {
           imminent = true; dodgeX += dx / d; dodgeY += dy / d;
@@ -363,14 +415,26 @@
         }
       }
 
-      // 4) gentle pull toward the middle of the WORLD when nothing is urgent.
-      //    This used to aim at VIEW_W/2, VIEW_H/2 — the middle of the *camera*,
+      // 4) objective pull — a discovered anchor, the corruption scent, or a
+      //    gentle drift toward the middle of the WORLD as the last resort. (The
+      //    drift used to aim at VIEW_W/2, VIEW_H/2 — the middle of the *camera*,
       //    i.e. (480, 320) inside a 4800x3200 map — and normalising by VIEW_W
-      //    made the term ~2.2 at the far edge, far past the 0.15 gate meant to
-      //    keep it gentle. The bot spent every run pinned in the top-left
-      //    corner, which quietly skewed all of the balance telemetry.
+      //    made the term ~2.2 at the far edge. The bot spent every run pinned in
+      //    the top-left corner, which quietly skewed all the balance telemetry.)
+      //
+      // The pull used to be gated HARD on `mag < 0.15` — "only when
+      // nothing is urgent". That was safe while enemies walked in from the map
+      // rim and were seldom close. Corruption-born spawns put them wherever the
+      // blight is, which is exactly where the bot is working, so the gate was
+      // shut nearly always: instrumented over three 300 s timeouts at skill 0.6,
+      // the bot was inside anchor hunt range for 9 / 14 / 24% of the run and
+      // finished with 76-88% clean ground and an anchor still standing. It now
+      // FADES with pressure instead of switching off, and never below goalFloor
+      // — walking toward the objective while fighting is what a human does, and
+      // it is the only way the last anchor ever gets closed out under fire.
       const mag = len(ax, ay);
-      if (mag < 0.15) {
+      const pull = Math.max(cfg.goalFloor, 1 - mag / cfg.goalSoft);
+      {
         // Objective play when healthy: advance on a discovered anchor, or
         // follow the corruption gradient to find one. Below the hp floor (or
         // with nothing left to hunt) fall back to the gentle center drift.
@@ -385,13 +449,23 @@
           // along walls but can pin in concave pockets).
           const [sx, sy] = this._steerPoint(game, p, gx, gy);
           const d = len(sx - p.x, sy - p.y) || 1;
-          ax += ((sx - p.x) / d) * cfg.wAnchor;
-          ay += ((sy - p.y) / d) * cfg.wAnchor;
+          ax += ((sx - p.x) / d) * cfg.wAnchor * pull;
+          ay += ((sy - p.y) / d) * cfg.wAnchor * pull;
         } else {
-          ax += clamp11((ww / 2 - p.x) / (ww / 2)) * cfg.wCenter;
-          ay += clamp11((wh / 2 - p.y) / (wh / 2)) * cfg.wCenter;
+          ax += clamp11((ww / 2 - p.x) / (ww / 2)) * cfg.wCenter * pull;
+          ay += clamp11((wh / 2 - p.y) / (wh / 2)) * cfg.wCenter * pull;
         }
       }
+
+      // Flank LAST, deliberately outside the `mag < 0.15` gate above. Folded in
+      // with the other steering terms it counted as "something urgent is
+      // happening", so a warden anywhere in range switched the anchor pull off
+      // and the bot orbited it for the rest of the run. Measured: with
+      // corruption-born spawns keeping enemies near the player, skill 0.6 fell
+      // 17/20 -> 10/20 on seeds 1-20, almost all of it timeouts with anchors
+      // still standing. Circling a warden is how the bot FIGHTS one; it is
+      // never a reason to stop walking to the objective.
+      ax += fkx; ay += fky;
 
       // -> 8-direction WASD
       const m = len(ax, ay) || 1;
