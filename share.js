@@ -33,6 +33,31 @@
   const ASPECT_KEY = 'taoshooter.clipAspect';   // '9:16' (default) | '16:9'
   const HUD_FRAC = 0.12;                       // portrait clip: bottom strip for rank/mastery/seed
   const MAX_REC_MS = 12 * 60 * 1000;      // hard stop: a 12-min run is ~270 MB at 3 Mbps
+  // Full-run recorder chunks stream to a file in the Origin Private File
+  // System (Chrome/Firefox: FileSystemFileHandle.createWritable) so a long run
+  // costs disk, not RAM — the final File is disk-backed and so is the object
+  // URL made from it. Browsers without OPFS writables keep the in-RAM chunk
+  // array. Never user-visible: OPFS is per-origin, sandboxed storage.
+  const OPFS_NAME = 'taoshooter-run-recording';
+
+  // Resolve {dir, handle, writer} or null. Any failure → RAM fallback.
+  async function openOpfsWriter(ext) {
+    try {
+      if (!navigator.storage || !navigator.storage.getDirectory) return null;
+      const dir = await navigator.storage.getDirectory();
+      const handle = await dir.getFileHandle(OPFS_NAME + '.' + ext, { create: true });
+      if (!handle.createWritable) return null;
+      const writer = await handle.createWritable({ keepExistingData: false });
+      return { dir, handle, writer, name: OPFS_NAME + '.' + ext };
+    } catch (e) { return null; }
+  }
+  async function removeOpfsFile(name) {
+    try {
+      if (!navigator.storage || !navigator.storage.getDirectory) return;
+      const dir = await navigator.storage.getDirectory();
+      await dir.removeEntry(name);
+    } catch (e) {}
+  }
   // 3 Mbps is plenty for a flat-shaded 1080p canvas (VP9) and halves the
   // in-RAM chunk buffer: ~23 MB/min instead of ~46.
   const VIDEO_BPS = 3e6, AUDIO_BPS = 128e3;
@@ -64,6 +89,8 @@
 
   // Seekable WebM: write the measured duration into the EBML header (no-op for mp4).
   async function finishBlob(chunks, mime, ext, ms) {
+    // chunks may be Blobs from the recorder or one disk-backed File (OPFS);
+    // a Blob built from a File slice stays disk-backed — nothing is copied.
     const blob = new Blob(chunks, { type: mime.split(';')[0] });
     if (ext !== 'webm' || !root.WebmFix) return blob;
     return root.WebmFix.fixDuration(blob, ms);
@@ -134,6 +161,10 @@
       this.wantRecord = false;
       try { this.wantRecord = localStorage.getItem(REC_KEY) === '1'; } catch (e) {}
       this.canRecord = !!(root.MediaRecorder && HTMLCanvasElement.prototype.captureStream && pickMime());
+      // A tab closed mid-run leaves its streamed recording behind in OPFS;
+      // nothing references it once the page is gone, so clear both variants.
+      this._videoFile = null;
+      removeOpfsFile(OPFS_NAME + '.webm'); removeOpfsFile(OPFS_NAME + '.mp4');
       this.challengeSeed = null; this.challengeMastery = null;
       const qs = new URLSearchParams(location.search);
       if (qs.get('seed') != null && qs.get('bot') !== '1') {
@@ -381,17 +412,41 @@
         this.rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: VIDEO_BPS, audioBitsPerSecond: AUDIO_BPS });
       } catch (e) { console.warn('[share] MediaRecorder failed', e); this.rec = null; return; }
       this._chunks = [];
-      this.rec.ondataavailable = (e) => { if (e.data && e.data.size) this._chunks.push(e.data); };
+      // Disk streaming (see OPFS_NAME). Chunks that arrive before the writer
+      // is open, or after a write error, go to the RAM array; the two parts
+      // are concatenated (in order) at stop.
+      const rec = this.rec;
+      let opfs = null, wq = Promise.resolve(), diskOk = true;
+      const opfsReady = openOpfsWriter(this.videoExt).then((o) => { opfs = o; });
+      rec.ondataavailable = (e) => {
+        if (!e.data || !e.data.size) return;
+        if (opfs && diskOk) {
+          const data = e.data;
+          wq = wq.then(() => opfs.writer.write(data)).catch((err) => {
+            console.warn('[share] recording disk write failed, keeping the rest in RAM', err);
+            diskOk = false; this._chunks.push(data);
+          });
+        } else this._chunks.push(e.data);
+      };
       const recT0 = performance.now();
-      this.rec.onstop = async () => {
-        const chunks = this._chunks; this._chunks = [];
-        const blob = await finishBlob(chunks, mime, this.videoExt, performance.now() - recT0);
+      rec.onstop = async () => {
+        const ms = performance.now() - recT0;
+        await opfsReady;
+        let parts = [];
+        if (opfs) {
+          try { await wq; await opfs.writer.close(); const f = await opfs.handle.getFile(); if (f.size) parts.push(f); }
+          catch (e) { console.warn('[share] recording file close failed', e); }
+        }
+        parts = parts.concat(this._chunks); this._chunks = [];
+        this._videoFile = opfs ? opfs.name : null;
+        const blob = await finishBlob(parts, mime, this.videoExt, ms);
         if (blob.size > 0) { this.videoBlob = blob; this.videoUrl = URL.createObjectURL(blob); }
+        else if (this._videoFile) { removeOpfsFile(this._videoFile); this._videoFile = null; }
         this.recording = false;
         this._setRecDot(false);
         if (this._onVideoReady) this._onVideoReady();
       };
-      this.rec.start(1000);
+      rec.start(1000);
       this.recording = true;
       this._setRecDot(true);
       this._recTimer = setTimeout(() => this._stopRec(), MAX_REC_MS);
@@ -408,6 +463,7 @@
     _dropVideo() {
       if (this.videoUrl) { try { URL.revokeObjectURL(this.videoUrl); } catch (e) {} }
       this.videoBlob = null; this.videoUrl = null;
+      if (this._videoFile) { removeOpfsFile(this._videoFile); this._videoFile = null; }
     }
 
     _setRecDot(on) {
