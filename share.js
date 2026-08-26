@@ -294,7 +294,9 @@
         // Off-screen SFX bound to the replay game, routed into the recorder only.
         const liveSfx = shell.sfx;
         const SfxCls = root.SFX && root.SFX.Sfx;
-        if (SfxCls && SfxCls.forRecording && liveSfx && liveSfx.ctx && !liveSfx.muted) {
+        // Only when the context is actually running: a silent audio track never
+        // delivers frames and stalls the MP4 muxer (clip comes out ~1 s long).
+        if (SfxCls && SfxCls.forRecording && liveSfx && liveSfx.ctx && liveSfx.ctx.state === 'running' && !liveSfx.muted) {
           try { clipSfx = SfxCls.forRecording(liveSfx, g2); } catch (e) { clipSfx = null; }
         }
         // 3) record the tail at real time
@@ -315,10 +317,13 @@
         await new Promise((res) => {
           const DT = 1 / 60; let last = performance.now(), acc = 0, hold = 0;
           const frame = (now) => {
-            let d = (now - last) / 1000; last = now; if (d > 0.1) d = 0.1;
+            // The recorder captures WALL time, so the sim must stay real-time even
+            // on slow frames: allow up to 12 steps (~5 fps) per frame — a choppy
+            // clip at the right speed beats slow-motion with drifting audio.
+            let d = (now - last) / 1000; last = now; if (d > 0.25) d = 0.25;
             acc += d; let n = 0;
             const over = () => ctrl.finished || i >= cap || ctrl.playStep >= endStep;
-            while (acc >= DT && n < 4 && !over()) { g2.step(DT); acc -= DT; n++; i++; }
+            while (acc >= DT && n < 12 && !over()) { g2.step(DT); acc -= DT; n++; i++; }
             if (shell.vfx) shell.vfx.tick(d);
             shell.render(g2);
             if (off) this._blitPortrait(off, shell, g2, this.lastRun);

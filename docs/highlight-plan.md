@@ -1,5 +1,15 @@
 # Highlight clip — implementation plan
 
+> **Status 2026-08-26: Steps 1–5 done** (commits after `1e9a9b7`). Real-browser
+> pass findings: (a) a suspended AudioContext's silent track stalls the MP4
+> muxer → audio is only attached when `ctx.state === 'running'`; (b) the
+> recorder captures wall time, so the render loop now allows up to 12 sim
+> steps/frame — a slow tab yields a choppy clip at the right speed instead
+> of slow-motion with drifting audio. Not verifiable here: 60 fps encode on
+> an unthrottled tab (the MCP tab idles at ~22 fps rAF; clip came out 21.8 s
+> for 21 s of content regardless). `navigator.canShare({files})` is false on
+> desktop Linux by design — the download + copy-link fallback is the path there.
+
 Baseline: commit `1e9a9b7` (2026-08-25). `share.js#makeClip` re-simulates the
 replay token to T‑20 s headless, then renders the tail through the Shell under a
 MediaRecorder at 3 Mbps. Verified headless: 6033‑step token → 2.3 MB WebM, live
@@ -169,6 +179,6 @@ it done, one pass in the Chrome extension on the live page:
 | 2 Container | share.js, share/webm-fix.js | ~170 lines | yes |
 | 3 Best window | share.js, test/ | ~90 lines | yes |
 | 4 9:16 | share.js | ~120 lines | yes |
-| 5 Browser pass | — | verification | gate for "done" |
+| 5 Browser pass | share.js | 2 fixes (see status) | done |
 
 Each step is its own commit; `SIM_VERSION` unchanged throughout.
