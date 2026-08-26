@@ -2,9 +2,9 @@
   "name": "tao-shooter",
   "version": "0.1.0",
   "private": true,
-  "description": "Tao Shooter — deterministic, replay-token, self-sharing arena shooter",
+  "description": "Tao Shooter \u2014 deterministic, replay-token, self-sharing arena shooter",
   "scripts": {
-    "test": "node test/determinism.test.js",
+    "test": "node test/determinism.test.js && node test/webm-fix.test.js && node test/pick-window.test.js",
     "serve": "python3 -m http.server 8000"
   },
   "devDependencies": {

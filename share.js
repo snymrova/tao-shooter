@@ -32,7 +32,9 @@
   // 3 Mbps is plenty for a flat-shaded 1080p canvas (VP9) and halves the
   // in-RAM chunk buffer: ~23 MB/min instead of ~46.
   const VIDEO_BPS = 3e6, AUDIO_BPS = 128e3;
-  const HL_SECONDS = 20;                  // highlight clip length (tail of the run)
+  const HL_SECONDS = 20;                  // highlight clip length (best window of the run)
+  const HL_COLD_OPEN = 1;                 // seconds of lead-in before the window
+  const HL_KEEP_END_S = 5;                // window ending this close to the end keeps the end
   const CARD_W = 1200, CARD_H = 630;      // landscape: OG / X / Discord
   const STORY_W = 1080, STORY_H = 1920;   // portrait 9:16: Stories / Reels / TikTok / Status
 
@@ -61,6 +63,51 @@
     const blob = new Blob(chunks, { type: mime.split(';')[0] });
     if (ext !== 'webm' || !root.WebmFix) return blob;
     return root.WebmFix.fixDuration(blob, ms);
+  }
+
+  // Pick the best `len` seconds of the run from its telemetry (10 Hz samples +
+  // events) — pure, no sim access. Returns {start, end} in play steps, or the
+  // tail of the run when there is no telemetry. Sample `t` is playing time,
+  // so step ≈ t·60. Tie-break toward the later window: runs get harder.
+  function pickWindow(run, total, len) {
+    const L = Math.max(1, Math.round(len * 60));
+    const tail = { start: Math.max(0, total - L), end: total, fallback: true };
+    const samples = run && run.samples;
+    if (!samples || samples.length < 2 || !(total > L)) return tail;
+    const n = samples.length;
+    const score = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const c = samples[i];
+      score[i] = (c.combo || 0) + (c.eapm || 0) / 60 + (c.enemies || 0) / 10 * 0.5 + (c.intensity || 0) * 2;
+    }
+    // Event bonuses are "seconds of peak play" — samples are 10 Hz, so ×10.
+    const RATE = 10, BONUS = { bossKilled: 12 * RATE, bossSpawn: 4 * RATE, chaos: 2 * RATE };
+    const idxAt = (t) => {      // nearest sample index for a run time (samples are monotonic in t)
+      let lo = 0, hi = n - 1;
+      while (lo < hi) { const m = (lo + hi) >> 1; if (samples[m].t < t) lo = m + 1; else hi = m; }
+      return lo;
+    };
+    for (const e of (run.events || [])) {
+      const b = e.type === 'anchorDestroyed' ? (e.tier || 1) * 3 * RATE : BONUS[e.type];
+      if (b) score[idxAt(e.t)] += b;
+    }
+    // window = samples whose t lies in [t0, t0 + len)
+    const secs = len;
+    let best = -1, bestI = 0, sum = 0, j = 0;
+    for (let i = 0; i < n; i++) {
+      while (j < n && samples[j].t < samples[i].t + secs) { sum += score[j]; j++; }
+      if (sum >= best) { best = sum; bestI = i; }
+      sum -= score[i];
+    }
+    let start = Math.round(samples[bestI].t * 60);
+    start = Math.max(0, Math.min(start, total - L));
+    if (total - (start + L) <= HL_KEEP_END_S * 60) start = total - L;   // keep the death / victory
+    return { start, end: Math.min(total, start + L), fallback: false };
+  }
+
+  function fmtClock(sec) {
+    const m = Math.floor(sec / 60), s2 = Math.floor(sec % 60);
+    return m + ':' + (s2 < 10 ? '0' : '') + s2;
   }
 
   function baseUrl() {
@@ -132,8 +179,10 @@
       return !!(this.canRecord && this.token && this.token.steps > 0 && root.Game && root.ReplayController);
     }
 
-    // Re-simulates the recorded run to (end - HL_SECONDS), then plays the tail
-    // through the Shell at real time under a MediaRecorder. Pauses the live
+    // Re-simulates the recorded run to the start of its best HL_SECONDS window
+    // (pickWindow over the run's telemetry; tail when there is none), then
+    // plays that window through the Shell at real time under a MediaRecorder,
+    // with a 1 s cold open before it. Pauses the live
     // rAF loop while it draws (the end screen is DOM, so the player keeps
     // seeing it), then hands the loop back. onProgress(text) drives the button.
     async makeClip(onProgress) {
@@ -151,7 +200,10 @@
       };
       try {
         const total = tok.steps | 0;
-        const startStep = Math.max(0, total - HL_SECONDS * 60);
+        const win = pickWindow(this.lastRun, total, HL_SECONDS);
+        const startStep = Math.max(0, win.start - HL_COLD_OPEN * 60);
+        const endStep = win.end;
+        this.clipAtSec = win.start / 60;
         g2 = new root.Game({ headless: true });   // no view callbacks; Store/Telemetry are bound to the live game only
         ctrl = new root.ReplayController(tok);
         g2.controller = ctrl; g2.state = 'title';
@@ -191,11 +243,13 @@
           const frame = (now) => {
             let d = (now - last) / 1000; last = now; if (d > 0.1) d = 0.1;
             acc += d; let n = 0;
-            while (acc >= DT && n < 4 && !ctrl.finished && i < cap) { g2.step(DT); acc -= DT; n++; i++; }
+            const over = () => ctrl.finished || i >= cap || ctrl.playStep >= endStep;
+            while (acc >= DT && n < 4 && !over()) { g2.step(DT); acc -= DT; n++; i++; }
             if (shell.vfx) shell.vfx.tick(d);
             shell.render(g2);
-            say('Rendering… ' + Math.min(HL_SECONDS, ((ctrl.playStep - tailStart) / 60)).toFixed(0) + '/' + HL_SECONDS + ' s');
-            if (ctrl.finished || i >= cap) { hold += d; if (hold > 0.6) return res(); }  // linger on the final frame
+            const span = (endStep - tailStart) / 60;
+            say('Rendering… ' + Math.min(span, (ctrl.playStep - tailStart) / 60).toFixed(0) + '/' + span.toFixed(0) + ' s');
+            if (over()) { hold += d; if (hold > (ctrl.finished ? 0.6 : 0.15)) return res(); }  // linger on the final frame
             requestAnimationFrame(frame);
           };
           requestAnimationFrame(frame);
@@ -438,6 +492,7 @@
 
     // ---- end-screen UI ------------------------------------------------------------------
     renderEnd(container, game, run) {
+      this.lastRun = run || null;      // telemetry of the run just ended (highlight scorer input)
       if (!container) return;
       container.innerHTML = '';
       const card = this.buildCard(game, run);
@@ -488,7 +543,8 @@
         if (blob) {
           clipBtn.textContent = 'Share highlight (' + (blob.size / 1048576).toFixed(1) + ' MB)';
           clipBtn.classList.add('primary');
-          say('Highlight ready — ' + HL_SECONDS + ' s' + (this.clipHasAudio ? ' with sound' : ', silent (sound was off)') + ', 9:16-crop it in the app');
+          say('Best ' + HL_SECONDS + ' s @ ' + fmtClock(this.clipAtSec || 0) +
+              (this.clipHasAudio ? ' with sound' : ', silent (sound was off)') + ' — 9:16-crop it in the app');
         } else {
           clipBtn.textContent = 'Highlight unavailable';
           clipBtn.disabled = true;
@@ -518,7 +574,7 @@
     }
   }
 
-  const api = { create: () => new Share(), Share };
+  const api = { create: () => new Share(), Share, pickWindow };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.Share = api;
 })();
