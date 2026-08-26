@@ -151,6 +151,30 @@
       return s.attach(game, { headless: true });
     }
 
+    // The audible sibling of forRecording, for the gallery's Watch: a second
+    // mixer on the SAME context (already unlocked by the gesture that started
+    // the live run) bound to the REPLAY game and routed to the speakers.
+    // Two mixers rather than re-pointing the live one, because a rewind throws
+    // its game away — the watcher builds a new Sfx per game and disposes it,
+    // and the live game's bindings are never touched. Returns null when the
+    // page has no running context or the player has muted; the caller shows a
+    // silent replay rather than forcing audio on.
+    static forReplay(liveSfx, game) {
+      if (!liveSfx || !liveSfx.ctx || liveSfx.ctx.state !== 'running' || liveSfx.muted) return null;
+      const s = new Sfx();
+      s.muted = false;
+      s._buildGraph(liveSfx.ctx, liveSfx.ctx.destination);
+      return s.attach(game, { headless: true });
+    }
+
+    // Unhook a forRecording/forReplay mixer from the shared context. The Sfx
+    // itself is garbage after this; build a new one for the next game.
+    dispose() {
+      try { if (this.master) this.master.disconnect(); } catch (e) {}
+      try { if (this._sink) this._sink.disconnect(); } catch (e) {}
+      this.master = null; this._sink = null; this._game = null;
+    }
+
     // Builds master → compressor → sink, the golden echo bus, and the shared
     // noise buffer on ctx. Shared by the live path (sink = ctx.destination) and
     // the recording path (sink = MediaStreamAudioDestinationNode).

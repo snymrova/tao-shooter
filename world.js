@@ -306,6 +306,24 @@
       this._reactBits.fill(0);
       this.anchors = [];
 
+      // Reset the update() machinery too, not just the tiles. These are the
+      // PHASE of the world's own clocks and the position of its round-robin
+      // scan cursors, and a second run on the same Game used to inherit them
+      // from the first — so run 2 of a chain (every Restart, every bot run
+      // after the first) began with its background spread already part-way
+      // through its interval and its scan pointed at wherever run 1 stopped.
+      // The run played fine; it simply was not the run its own replay token
+      // described, because a token is re-simulated on a FRESH game where all
+      // of this starts at zero. Bit-identical re-sim is the contract the whole
+      // gallery, the leaderboard and the clip renderer stand on, so the world's
+      // reset has to be complete, not nearly complete.
+      this._chainTimer = 0;
+      this._corruptionTimer = 0;
+      this._reactions.length = 0;
+      this._spreadBuf.length = 0;
+      this._spreadCursor = 0;
+      this._reactCursor = 0;
+
       // (1) Water bodies — 8-12 clusters of 3-6 tiles
       const nWater = 8 + Math.floor(rng() * 5);   // 8-12
       for (let i = 0; i < nWater; i++) {

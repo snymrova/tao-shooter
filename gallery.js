@@ -1,0 +1,586 @@
+/* ============================================================================
+ * gallery.js — every run you have played, on a shelf, watchable.
+ * ----------------------------------------------------------------------------
+ * runstore.js gave a finished run somewhere to live (platform plan Phase 1,
+ * data layer). This is the other half: the room you walk into to see them.
+ *
+ * WHAT A CARD IS. Not a video — a 13 KB token and a 6 KB poster. The poster is
+ * the frozen last frame, so the grid is a wall of endings; pressing Watch
+ * re-simulates the run from its seed and draws it through the SAME Shell the
+ * live game uses. There is no second renderer and no stored footage, which is
+ * why an old run watched today gets today's sprites and today's camera.
+ *
+ * WHAT WATCHING COSTS. One Game, one ReplayController, and the live rAF loop
+ * borrowed for the duration (share.js `makeClip` proved this seam). The live
+ * game is not stepped and not touched; on close it gets its loop, its vfx and
+ * its music back exactly as they were.
+ *
+ * SCRUBBING IS REWINDING. replay.js `Watcher` owns that: forward is more steps,
+ * backward is a rebuild from step 0. The sim has no inverse and the gallery
+ * does not pretend otherwise — see test/watch.test.js, which asserts that any
+ * order of scrubbing still ends on the recorded end hash.
+ *
+ * WHAT IT REFUSES TO DO. A run recorded on a different SIM_VERSION is shown,
+ * counted and deletable, but not watchable: re-simulating it on this build
+ * would produce a different run and say nothing about it. The card says so.
+ * Loading the frozen `engine/v<N>/` bundle for those is platform plan Phase 2.
+ *
+ *   Gallery.create().attach(game, shell) -> gallery
+ *   gallery.open() / .close() / .toggle() / .watch(id) / .stopWatch()
+ * ========================================================================== */
+(function () {
+  'use strict';
+
+  const root = (typeof window !== 'undefined') ? window : globalThis;
+  const $ = (id) => document.getElementById(id);
+
+  const SORTS = [
+    ['recent',  'Recent'],
+    ['mastery', 'Mastery'],
+    ['longest', 'Longest'],
+  ];
+  const FILTERS = [
+    ['all',     'All',        () => true],
+    ['victory', 'Victories',  (r) => r.outcome === 'victory'],
+    ['daily',   'Daily',      (r) => !!r.dailyKey],
+    ['pinned',  'Kept',       (r) => !!r.pinned],
+  ];
+
+  // Seek budget per frame, in sim steps. 1500 crosses a 3-minute run in about
+  // seven frames on this machine while leaving the page responsive — a scrub
+  // that locks the tab is worse than a scrub that takes a moment.
+  const SEEK_BUDGET = 1500;
+  const SPEEDS = [1, 2, 4];
+
+  const clamp = (v, lo, hi) => v < lo ? lo : v > hi ? hi : v;
+
+  function clock(sec) {
+    const s = Math.max(0, Math.round(sec || 0));
+    return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  }
+
+  function ago(ms) {
+    const d = Math.max(0, Date.now() - (ms || 0)) / 1000;
+    if (d < 90) return 'just now';
+    if (d < 3600) return Math.round(d / 60) + 'm ago';
+    if (d < 86400) return Math.round(d / 3600) + 'h ago';
+    if (d < 86400 * 7) return Math.round(d / 86400) + 'd ago';
+    return new Date(ms).toLocaleDateString();
+  }
+
+  const mb = (b) => (b / 1048576).toFixed(b < 1048576 * 10 ? 2 : 1) + ' MB';
+
+  class Gallery {
+    constructor() {
+      this.game = null;
+      this.shell = null;
+      this.isOpen = false;
+      this.sort = 'recent';
+      this.filter = 'all';
+      this.rows = [];              // light view-models; tokens are NOT retained
+      this._urls = [];             // poster object URLs, revoked on close
+      this._w = null;              // the live watch session, or null
+      this._armedClear = false;
+    }
+
+    attach(game, shell) {
+      this.game = game;
+      this.shell = shell;
+      this._bind();
+      this.refreshEntry();
+      return this;
+    }
+
+    // ---- entry point ---------------------------------------------------------
+    // The button appears only once there is something behind it. A Gallery link
+    // on a fresh install leads to an empty room and teaches the player that the
+    // room is empty; after one run it teaches the opposite.
+    async refreshEntry() {
+      const btns = document.querySelectorAll('.gallery-open');
+      if (!btns.length) return;
+      let n = 0;
+      try { n = (await root.RunStore.stats()).count; } catch (e) { n = 0; }
+      for (const b of btns) {
+        b.style.display = n ? '' : 'none';
+        b.textContent = 'Gallery · ' + n;
+      }
+    }
+
+    // ---- open / close --------------------------------------------------------
+    async open() {
+      if (this._w) return;                       // watching: the bar owns the screen
+      this.isOpen = true;
+      this.shell.showScreen('galleryScreen');
+      await this.render();
+    }
+
+    close() {
+      if (!this.isOpen) return;
+      this.isOpen = false;
+      this._dropUrls();
+      this._disarmClear();
+      // Back to wherever the player was: the end card if a run just finished,
+      // otherwise the title. `game.state` is the only honest source for that.
+      const st = this.game.state;
+      this.shell.showScreen(st === 'victory' ? 'victoryScreen'
+                          : st === 'gameover' ? 'gameoverScreen' : 'titleScreen');
+    }
+
+    toggle() { this.isOpen ? this.close() : this.open(); }
+
+    _dropUrls() {
+      for (const u of this._urls) { try { URL.revokeObjectURL(u); } catch (e) {} }
+      this._urls = [];
+    }
+
+    // ---- the grid ------------------------------------------------------------
+    async render() {
+      const grid = $('galGrid'), empty = $('galEmpty');
+      if (!grid) return;
+      this._dropUrls();
+      grid.textContent = '';
+
+      const f = (FILTERS.find((x) => x[0] === this.filter) || FILTERS[0])[2];
+      let entries = [];
+      try { entries = await root.RunStore.list({ sort: this.sort }); } catch (e) { entries = []; }
+
+      // Keep only what a card draws. The rows carry a 13 KB token each and this
+      // reference is the difference between a 10 MB gallery and a 300 KB one.
+      this.rows = entries.map((e) => ({
+        id: e.id, sv: e.sv, seed: e.seed, createdAt: e.createdAt,
+        mastery: e.mastery || 0, rank: e.rank || '—',
+        outcome: e.outcome, dailyKey: e.dailyKey, pinned: !!e.pinned,
+        steps: e.steps || 0,
+        dur: (e.summary && e.summary.durationSec) || 0,
+        // telemetry's cleanPct is a FRACTION despite the name (0.71, not 71) —
+        // the end screens all multiply by 100 for the same reason.
+        clean: ((e.summary && e.summary.cleanPct) || 0) * 100,
+        anchors: (e.summary && e.summary.anchorsDestroyed) || 0,
+        poster: e.poster || null,
+      })).filter(f);
+      entries = null;
+
+      for (const r of this.rows) grid.appendChild(this._card(r));
+
+      const none = this.rows.length === 0;
+      if (empty) {
+        empty.style.display = none ? '' : 'none';
+        empty.textContent = this.filter === 'all'
+          ? 'No runs kept yet. Every run you finish lands here.'
+          : 'No runs match that filter.';
+      }
+      this._paintTabs();
+      await this._paintFoot();
+    }
+
+    _card(r) {
+      const stale = (root.SIM_VERSION != null && r.sv != null && r.sv !== root.SIM_VERSION);
+      const won = r.outcome === 'victory';
+
+      const el = document.createElement('div');
+      el.className = 'run-card' + (won ? ' won' : '') + (stale ? ' stale' : '');
+
+      const shot = document.createElement('div');
+      shot.className = 'run-shot';
+      if (r.poster) {
+        const img = document.createElement('img');
+        const src = (typeof r.poster === 'string') ? r.poster : URL.createObjectURL(r.poster);
+        if (typeof r.poster !== 'string') this._urls.push(src);
+        img.src = src; img.alt = '';
+        shot.appendChild(img);
+      } else {
+        // Posters age out before runs do (runstore POSTER_KEEP) — say so rather
+        // than showing a broken frame.
+        shot.classList.add('noshot');
+        shot.textContent = '☯';
+      }
+      const badge = document.createElement('span');
+      badge.className = 'run-outcome ' + (won ? 'win' : 'loss');
+      badge.textContent = won ? 'Balance restored' : 'Fallen';
+      shot.appendChild(badge);
+      if (r.dailyKey) {
+        const d = document.createElement('span');
+        d.className = 'run-daily'; d.textContent = 'Daily';
+        shot.appendChild(d);
+      }
+      el.appendChild(shot);
+
+      const body = document.createElement('div');
+      body.className = 'run-body';
+
+      const head = document.createElement('div');
+      head.className = 'run-head';
+      const score = document.createElement('b');
+      score.textContent = r.mastery;
+      const rank = document.createElement('span');
+      rank.textContent = r.rank;
+      head.appendChild(score); head.appendChild(rank);
+      body.appendChild(head);
+
+      const meta = document.createElement('div');
+      meta.className = 'run-meta';
+      meta.textContent = clock(r.dur) + ' · ' + Math.round(r.clean) + '% clean · '
+                       + r.anchors + ' anchors';
+      body.appendChild(meta);
+
+      const sub = document.createElement('div');
+      sub.className = 'run-meta dim';
+      // A daily world is named by its DATE, never by its seed — the seed is a
+      // ten-digit FNV hash of that same date and means nothing said out loud.
+      // The rest keep the seed: it is the world's only handle, and it is exactly
+      // what a challenge link carries.
+      sub.textContent = (r.dailyKey ? 'Daily · ' + r.dailyKey : 'World #' + r.seed)
+                      + ' · ' + ago(r.createdAt);
+      body.appendChild(sub);
+
+      const acts = document.createElement('div');
+      acts.className = 'run-acts';
+
+      const watch = document.createElement('button');
+      watch.className = 'btn small primary';
+      if (stale) {
+        watch.textContent = 'Build ' + r.sv;
+        watch.disabled = true;
+        watch.title = 'Recorded on sim build ' + r.sv + ', this one is '
+                    + root.SIM_VERSION + '. Re-simulating it here would produce a '
+                    + 'different run, so the gallery will not pretend to show it.';
+      } else {
+        watch.textContent = '▶ Watch';
+        watch.onclick = () => this.watch(r.id);
+      }
+      acts.appendChild(watch);
+
+      const pin = document.createElement('button');
+      pin.className = 'btn small' + (r.pinned ? ' on' : '');
+      pin.textContent = r.pinned ? '★ Kept' : '☆ Keep';
+      pin.title = 'Kept runs are never evicted when storage fills up';
+      pin.onclick = async () => { await root.RunStore.pin(r.id, !r.pinned); await this.render(); };
+      acts.appendChild(pin);
+
+      const del = document.createElement('button');
+      del.className = 'btn small danger';
+      del.textContent = '✕';
+      del.title = 'Delete this run';
+      del.onclick = async () => {
+        // Two-press delete instead of confirm(): a modal dialog blocks the whole
+        // page (and every automation driving it), and this is one row.
+        if (del.dataset.armed !== '1') {
+          del.dataset.armed = '1'; del.textContent = 'Delete?';
+          setTimeout(() => { del.dataset.armed = '0'; del.textContent = '✕'; }, 3000);
+          return;
+        }
+        await root.RunStore.del(r.id);
+        await this.render();
+        this.refreshEntry();
+      };
+      acts.appendChild(del);
+
+      body.appendChild(acts);
+      el.appendChild(body);
+      return el;
+    }
+
+    _paintTabs() {
+      for (const b of document.querySelectorAll('#galSort [data-sort]'))
+        b.classList.toggle('on', b.dataset.sort === this.sort);
+      for (const b of document.querySelectorAll('#galFilter [data-filter]'))
+        b.classList.toggle('on', b.dataset.filter === this.filter);
+    }
+
+    async _paintFoot() {
+      const el = $('galFoot');
+      if (!el) return;
+      let s = null;
+      try { s = await root.RunStore.stats(); } catch (e) {}
+      if (!s) { el.textContent = ''; return; }
+      const parts = [s.count + (s.count === 1 ? ' run' : ' runs'), mb(s.bytes)];
+      if (s.backend === 'memory') parts.push('this session only — no storage in this window');
+      $('galFootText').textContent = parts.join(' · ');
+    }
+
+    // ---- watching ------------------------------------------------------------
+    async watch(id) {
+      if (this._w) return;
+      const shell = this.shell;
+      let token = null, entry = null;
+      try {
+        entry = await root.RunStore.get(id);
+        token = await root.RunStore.token(id);
+      } catch (e) {
+        return this._note('Could not read that run: ' + (e && e.message));
+      }
+      if (!token) return this._note('That run is no longer stored.');
+
+      let watcher;
+      const w = {
+        entry, playing: true, speed: 1, target: null, seeking: false,
+        vfx: null, sfx: null, bgm: null, raf: null, dragging: false,
+        savedVfx: shell.vfx, savedEnding: shell._ending, closed: false,
+      };
+      // Every game the Watcher builds — the first, and one per rewind — gets its
+      // own renderer and its own mixer. A rebuilt game with the old vfx bound to
+      // it would draw nothing, which is exactly the bug this callback prevents.
+      const bind = (g) => {
+        if (w.bgm) w.bgm = null;
+        if (w.sfx) { w.sfx.dispose(); w.sfx = null; }
+        w.vfx = root.VFX ? root.VFX.create().attach(g) : null;
+        shell.vfx = w.vfx;
+        const SfxCls = root.SFX && root.SFX.Sfx;
+        if (SfxCls && SfxCls.forReplay) w.sfx = SfxCls.forReplay(shell.sfx, g);
+        if (w.sfx && root.BGM && shell.bgm && shell.bgm.enabled) {
+          try {
+            w.bgm = root.BGM.create().attach(g, w.sfx, { headless: true });
+            w.bgm._anchorsTotal = shell.bgm._anchorsTotal;
+          } catch (e) { w.bgm = null; }
+        }
+      };
+
+      try {
+        watcher = new root.Watcher(token, { onGame: bind });
+      } catch (e) {
+        shell.vfx = w.savedVfx;
+        if (w.sfx) w.sfx.dispose();
+        return this._note(e && e.name === 'ReplayError'
+          ? 'That run cannot be replayed on this build: ' + e.message
+          : 'Replay failed: ' + (e && e.message));
+      }
+
+      w.watcher = watcher;
+      this._w = w;
+      this._dropUrls();
+      this.isOpen = false;
+
+      // Borrow the loop. The live game keeps its state; it simply stops being
+      // stepped, and nothing in it is written to.
+      if (shell._raf) cancelAnimationFrame(shell._raf);
+      shell._raf = null; shell._looping = false;
+      shell._ending = null;
+      this._hushLiveMusic();
+
+      shell.showScreen(null);
+      $('watchBar').classList.add('on');
+      $('hud').classList.add('active');
+      $('toolbar').style.display = 'none';
+      this._paintWatch(true);
+
+      let last = performance.now(), acc = 0;
+      const DT = 1 / 60;
+      const frame = (now) => {
+        if (w.closed) return;
+        let d = (now - last) / 1000; last = now;
+        if (d > 0.25) d = 0.25;
+
+        if (w.target != null) {
+          // Crossing. The renderer is detached for the duration: a seek fires
+          // every event between here and there, and drawing (or sounding) a
+          // minute of them is noise, not information.
+          const wasMuted = w.sfx ? w.sfx.muted : true;
+          if (w.sfx) w.sfx.muted = true;
+          const arrived = watcher.seek(w.target, SEEK_BUDGET);
+          if (w.sfx) w.sfx.muted = wasMuted;
+          if (arrived) { w.target = null; if (w.vfx) w.vfx.clear(); }
+        } else if (w.playing && !watcher.finished) {
+          acc += d * w.speed;
+          let n = 0;
+          while (acc >= DT && n < 16 * w.speed && !watcher.finished) {
+            watcher.advance(1); acc -= DT; n++;
+          }
+          if (acc > DT) acc = DT;
+          if (watcher.finished) w.playing = false;
+        } else {
+          acc = 0;
+        }
+
+        if (w.vfx) { w.vfx.tick(w.target != null ? 0 : d); }
+        if (w.bgm) w.bgm.tick(d);
+        shell.render(watcher.game);
+        shell.updateHud(watcher.game);
+        this._paintWatch();
+        w.raf = requestAnimationFrame(frame);
+      };
+      w.raf = requestAnimationFrame(frame);
+    }
+
+    stopWatch() {
+      const w = this._w, shell = this.shell;
+      if (!w) return;
+      w.closed = true;
+      this._w = null;
+      if (w.raf) cancelAnimationFrame(w.raf);
+      if (w.sfx) w.sfx.dispose();
+      w.bgm = null;
+      shell.vfx = w.savedVfx;
+      shell._ending = w.savedEnding;
+      $('watchBar').classList.remove('on');
+      $('hud').classList.remove('active');
+      // Hand the loop back exactly the way share.js does after a clip render.
+      if (shell._run && !shell._looping) {
+        shell.game.lastT = performance.now();
+        shell._looping = true;
+        shell.loop();
+      }
+      this.open();
+    }
+
+    // The live music bus keeps whatever gain its last tick set, and the live
+    // loop is about to stop ticking — so without this the title drone would sit
+    // underneath the replay's own soundtrack. The resumed loop restores it.
+    _hushLiveMusic() {
+      const b = this.shell.bgm;
+      try { if (b && b.bus && b.ctx) b.bus.gain.setTargetAtTime(0, b.ctx.currentTime, 0.08); }
+      catch (e) {}
+    }
+
+    _paintWatch(full) {
+      const w = this._w;
+      if (!w) return;
+      const wa = w.watcher;
+      const cur = wa.step, total = Math.max(1, wa.steps);
+      const bar = $('wbSeek');
+      if (bar && !w.dragging) { bar.max = total; bar.value = w.target != null ? w.target : cur; }
+      const t = $('wbTime');
+      if (t) t.textContent = w.target != null
+        ? 'Seeking… ' + Math.round(100 * cur / total) + '%'
+        : clock(cur / 60) + ' / ' + clock(total / 60);
+      const p = $('wbPlay');
+      if (p) {
+        p.textContent = wa.finished ? '↺' : w.playing ? '❚❚' : '▶';
+        p.title = wa.finished ? 'Watch again' : w.playing ? 'Pause' : 'Play';
+      }
+      if (full) {
+        const e = w.entry;
+        $('wbTitle').textContent = 'Mastery ' + (e.mastery || 0) + ' · ' + (e.rank || '—')
+                                 + ' · world #' + e.seed;
+        for (const b of document.querySelectorAll('#wbSpeed [data-speed]'))
+          b.classList.toggle('on', +b.dataset.speed === w.speed);
+      }
+    }
+
+    _seekBy(seconds) {
+      const w = this._w;
+      if (!w) return;
+      const from = w.target != null ? w.target : w.watcher.step;
+      w.target = clamp(from + Math.round(seconds * 60), 0, w.watcher.steps);
+    }
+
+    _note(msg) {
+      const el = $('galNote');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('on');
+      clearTimeout(this._noteT);
+      this._noteT = setTimeout(() => el.classList.remove('on'), 5000);
+    }
+
+    _disarmClear() {
+      this._armedClear = false;
+      const b = $('galClear');
+      if (b) { b.textContent = 'Clear all'; b.classList.remove('danger'); }
+    }
+
+    // ---- wiring --------------------------------------------------------------
+    _bind() {
+      for (const b of document.querySelectorAll('.gallery-open')) b.onclick = () => this.open();
+      const back = $('galBack');
+      if (back) back.onclick = () => this.close();
+
+      const sortEl = $('galSort');
+      if (sortEl) {
+        for (const [id, label] of SORTS) {
+          const b = document.createElement('button');
+          b.className = 'chip'; b.dataset.sort = id; b.textContent = label;
+          b.onclick = () => { this.sort = id; this.render(); };
+          sortEl.appendChild(b);
+        }
+      }
+      const filtEl = $('galFilter');
+      if (filtEl) {
+        for (const [id, label] of FILTERS) {
+          const b = document.createElement('button');
+          b.className = 'chip'; b.dataset.filter = id; b.textContent = label;
+          b.onclick = () => { this.filter = id; this.render(); };
+          filtEl.appendChild(b);
+        }
+      }
+
+      const clr = $('galClear');
+      if (clr) clr.onclick = async () => {
+        if (!this._armedClear) {
+          this._armedClear = true;
+          clr.textContent = 'Delete every run?';
+          clr.classList.add('danger');
+          setTimeout(() => { if (this._armedClear) this._disarmClear(); }, 4000);
+          return;
+        }
+        this._disarmClear();
+        await root.RunStore.clear();
+        await this.render();
+        this.refreshEntry();
+      };
+
+      const speedEl = $('wbSpeed');
+      if (speedEl) {
+        for (const s of SPEEDS) {
+          const b = document.createElement('button');
+          b.className = 'chip'; b.dataset.speed = s; b.textContent = s + '×';
+          b.onclick = () => { if (this._w) { this._w.speed = s; this._paintWatch(true); } };
+          speedEl.appendChild(b);
+        }
+      }
+      const play = $('wbPlay');
+      if (play) play.onclick = () => this._togglePlay();
+      const close = $('wbClose');
+      if (close) close.onclick = () => this.stopWatch();
+
+      const seek = $('wbSeek');
+      if (seek) {
+        const grab = () => { if (this._w) { this._w.dragging = true; this._w.playing = false; } };
+        const drop = () => {
+          if (!this._w) return;
+          this._w.dragging = false;
+          this._w.target = clamp(+seek.value | 0, 0, this._w.watcher.steps);
+        };
+        seek.addEventListener('pointerdown', grab);
+        seek.addEventListener('keydown', grab);
+        seek.addEventListener('input', () => {
+          if (this._w) $('wbTime').textContent = clock((+seek.value | 0) / 60) + ' / '
+                                               + clock(this._w.watcher.steps / 60);
+        });
+        seek.addEventListener('change', drop);
+        seek.addEventListener('pointerup', drop);
+      }
+
+      // Capture phase: the Shell binds the same keys for play, and a replay is
+      // not play. Only claimed while a watch is actually running.
+      window.addEventListener('keydown', (e) => {
+        if (this._w) {
+          const k = e.key;
+          if (k === ' ')          { this._togglePlay(); }
+          else if (k === 'ArrowLeft')  { this._seekBy(-5); }
+          else if (k === 'ArrowRight') { this._seekBy(5); }
+          else if (k === 'Escape')     { this.stopWatch(); }
+          else return;
+          e.preventDefault(); e.stopPropagation();
+          return;
+        }
+        if (this.isOpen && e.key === 'Escape') { this.close(); e.preventDefault(); return; }
+        // 'G' opens the shelf from anywhere that is not play.
+        if ((e.key === 'g' || e.key === 'G') && !e.repeat && !e.ctrlKey && !e.metaKey &&
+            this.game.state !== 'playing' && this.game.state !== 'tree') {
+          this.toggle(); e.preventDefault();
+        }
+      }, true);
+    }
+
+    _togglePlay() {
+      const w = this._w;
+      if (!w) return;
+      if (w.watcher.finished) { w.target = 0; w.playing = true; }
+      else w.playing = !w.playing;
+      this._paintWatch();
+    }
+  }
+
+  root.Gallery = { create: () => new Gallery(), Gallery };
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.Gallery;
+})();

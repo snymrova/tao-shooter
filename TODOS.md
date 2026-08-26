@@ -2,6 +2,50 @@
 
 ## Deferred Items
 
+### ~~Chained runs recorded tokens that were not true~~ — RESOLVED 2026-08-27 (SIM_VERSION 14)
+
+- **Found:** building the Gallery's Watch (platform plan Phase 1) — the first
+  thing that ever re-simulated a token the *browser* had recorded. It did not
+  reproduce the run. A card reading *victory, 68.8 s* replayed to a *gameover at
+  18 s*.
+- **Cause:** `world.js` `generate()` reset the tiles and forgot the world's own
+  update clocks (`_chainTimer`, `_corruptionTimer`) and its round-robin scan
+  cursors (`_spreadCursor`, `_reactCursor`). Run 1 of a Game was fine — those
+  start at zero. Every **chained** run (Restart, Play Again, each run of a bot
+  batch) opened with its background corruption spread part-way through its
+  interval and its scan pointed wherever the previous run stopped. Re-simulated
+  on a fresh game, where all of that is zero, it was a different run — diverging
+  inside a fifth of a second.
+- **Blast radius:** every archived run after the first on a page. The game was
+  never wrong; only its *record* of itself was. `test/balance-batch.js` builds a
+  fresh `Game` per run, so **no balance number in `balance-log.md` was measured
+  with the carry-over** and none is owed a re-batch.
+- **Fix:** six lines in `generate()` — the world resets its own tick state, not
+  just its tiles. **SIM_VERSION 13 → 14**, `engine/v14/` frozen. Run 1 is
+  byte-identical (golden tokens unchanged); v13 is retired anyway, because a
+  broken token cannot be told from a good one without re-simulating it, and a
+  confident wrong replay is worse than a refusal.
+- **Tests:** determinism 16, 16b and 17, each confirmed to fail with the fix
+  reverted. 17 asserts the reset on the fields themselves, so a field added to
+  the constructor and forgotten in `generate()` fails loudly rather than three
+  months later as an unreproducible replay.
+
+### Gallery follow-ups (2026-08-27, after Phase 1)
+
+- **A stale run is a dead end.** `engine/v<N>/` bundles exist and
+  `npm run engine:check` proves they replay — but nothing loads them at runtime,
+  so a v13 run in the gallery can only be looked at and deleted. Loading the
+  frozen bundle matching a token's `sv` is what makes D3 pay off, and it is the
+  same machinery the Phase 2 verify worker needs.
+- **Watch has no ghost of the live game's HUD niceties** — `_tickHeld` and
+  `_tickTaoPip` are Shell state shared between the live game and the replay, so
+  a pip can flash out of context. Cosmetic, one run of the eye to confirm.
+- **Poster eviction is invisible.** Past `POSTER_KEEP` (200) a card falls back
+  to a ☯ glyph. Correct, but the card does not say the run is still watchable —
+  it just looks broken. A one-line caption would fix it.
+- **No upload path yet.** `RunStore.markUploaded` exists and nothing calls it;
+  that is Phase 2's end-screen upload.
+
 ### Phase 4 sim batch — SHIPPED 2026-08-26 (SIM_VERSION 12)
 
 The last open item in `docs/experience-plan.md` (item 22). Five sim changes under

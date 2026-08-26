@@ -42,7 +42,7 @@ So: three surfaces, one sim.
 | Highlight clip | `share.js` `makeClip` | ✅ Best-20 s window, H.264 MP4 → WebM fallback, seekable, with audio |
 | Best-window scorer | `share.js` `pickWindow` | ✅ Pure, unit-tested |
 | Challenge link | `share.js:480` | ⚠️ `?seed=N&m=MM` — a challenge, not a run |
-| Cross-run persistence | `storage.js` | ❌ Aggregates only. No run list exists anywhere |
+| Cross-run persistence | `storage.js` + `runstore.js` | ✅ Phase 1: every run archived, browsable, watchable |
 | Run telemetry persistence | `telemetry.js` | ❌ In-memory, gone on reload |
 | Network layer | — | ❌ None. `fetch()` appears twice, both local assets |
 | Deployment | `git remote` | ❌ Empty. Never pushed |
@@ -190,8 +190,8 @@ only through the API with a rate limit; `jobs` and `posts` admin-only.
 
 | # | Phase | Deliverable | Gate |
 |---|---|---|---|
-| **0** | **Foundation** | Aim quantization + SIM_VERSION 13; binary token codec v2; `engine/v13/` freeze script; tests | `npm test` green incl. new codec round-trip; paired 20-seed batch shows no balance shift |
-| **1** | **Local gallery** | `runstore.js` (IndexedDB: summary + token + poster); Gallery screen; watch a stored run as a live replay with scrub + speed | A run survives reload and replays to the same end hash |
+| **0** | **Foundation** ✅ | Aim quantization + SIM_VERSION 13; binary token codec v2; `engine/v13/` freeze script; tests | `npm test` green incl. new codec round-trip; paired 20-seed batch shows no balance shift |
+| **1** | **Local gallery** ✅ | `runstore.js` (IndexedDB: summary + token + poster); Gallery screen; watch a stored run as a live replay with scrub + speed | A run survives reload and replays to the same end hash |
 | **2** | **Backend** | PocketBase schema + rules; upload from the end screen; node verify worker re-simulating with the frozen engine; global gallery + leaderboards (all-time / today's world / per-seed); moderation | A tampered token is rejected; a legitimate one verifies unattended |
 | **3** | **Render core** | `studio/render.js`: headless Chrome + WebCodecs video + OfflineAudioContext audio + ffmpeg mux; CLI `studio render <token> --aspect 9:16 --window best` | Frame-exact 1080×1920 @60 fps with sound, byte-stable across two runs of the same token |
 | **4** | **Content factory** | `studio/generate|score|cut|caption`; story-shape scorer; hook template bank; reject gate | 50 generated runs → the scorer's top 5 are watchable to a human; the bottom 5 are correctly rejected |
@@ -255,7 +255,7 @@ than a possible refinement. And the first balance read — 40 seeds, showing
 per-seed comparison is meaningless across a version bump, because any sim change
 reshuffles the RNG stream; only the distribution counts.*
 
-### Phase 1 — Local gallery — **data layer shipped 2026-08-27, UI pending**
+### Phase 1 — Local gallery — data layer, 2026-08-27
 
 - **`runstore.js`**: IndexedDB (memory fallback for private windows), content
   addressed by SHA-256 of the packed token, allow-list summary so `samples[]`
@@ -271,6 +271,68 @@ reshuffles the RNG stream; only the distribution counts.*
   7 406 input keyframes and 23 buys, and survived a page reload. 0 console
   errors.*
 
-**Next:** the Gallery screen itself — grid, filters, and Watch (feed a stored
-token to `ReplayController` through the live Shell, which `share.js` `makeClip`
-already proves works), then Phase 2's PocketBase schema and verify worker.
+### Phase 1 — Local gallery — **SHIPPED 2026-08-27**
+
+*`npm test` 50/50 across six suites; both frozen engines re-replay their fixtures.
+Verified end to end in Chrome 145 over HTTP, driven by CDP.*
+
+- **`gallery.js`**: the shelf. Grid of poster cards (mastery, rank, outcome,
+  duration, clean %, anchors, world, age), sort by recent/mastery/longest,
+  filter by all/victories/daily/kept, keep (pin) and delete per run, storage
+  footer with a two-press "clear all". Entry button on the title and both end
+  screens, hidden until there is something behind it, plus `G`.
+- **Watch** borrows the live rAF loop the way `share.js` `makeClip` does: the
+  live game is not stepped and not written to, and on close it gets its loop,
+  its vfx and its music back. Playback has play/pause, a scrub bar, 1×/2×/4×,
+  and `Space` / `←` `→` / `Esc`. The replay draws through the SAME Shell as the
+  live game, so an old run watched today gets today's sprites and camera.
+- **`Replay.Watcher`** (replay.js) is the scrub engine, and it is DOM-free so
+  node can test it. Forward is more steps; **backward is a rebuild from step 0**,
+  because the sim has no inverse and a scrub must never show a state the run did
+  not pass through. Crossing is budgeted (1500 steps/frame) so the page keeps
+  breathing, and the renderer is detached while it crosses — a seek fires every
+  event between here and there, and drawing or sounding a minute of them is
+  noise. `Sfx.forReplay` is the audible sibling of `forRecording`, so a watched
+  run has its own soundtrack without touching the live game's bindings.
+- **Gate met, and it was not met before.** `test/watch.test.js` asserts that any
+  order of scrubbing still ends on the recorded end hash; in the browser, all
+  three stored runs replay to the outcome, duration and clean % their card
+  advertises.
+
+### The bug Phase 1 found: chained runs recorded tokens that were not true
+
+Building Watch is what exposed it, because Watch is the first thing that ever
+re-simulated a token the *browser* had recorded. It did not reproduce the run.
+
+`world.generate()` reset the tiles and forgot the world's own update clocks
+(`_chainTimer`, `_corruptionTimer`) and its round-robin scan cursors
+(`_spreadCursor`, `_reactCursor`). Run 1 of a Game was fine — those start at
+zero. But **every chained run** — Restart, Play Again, each run of a bot batch —
+opened with its background corruption spread already part-way through its
+interval and its scan pointed wherever the previous run had stopped. The run
+played was real; its token, re-simulated on a fresh game where all of that
+starts at zero, was a different run, diverging inside a fifth of a second. A
+measured case: a card reading *victory, 68.8 s* replayed to a *gameover at 18 s*.
+
+- **Fix** (`world.js` `generate`): the world resets its own tick state, not just
+  its tiles. Six lines.
+- **`SIM_VERSION` 13 → 14**, and `engine/v14/` frozen. Run 1 is byte-identical
+  (the golden tokens are unchanged), so this costs no balance and orphans no
+  *valid* token — but a broken token cannot be told from a good one without
+  re-simulating it, so the whole of v13 is retired rather than left to render a
+  confident, wrong replay. The gallery shows such runs, counts them and lets you
+  delete them; the Watch button says `Build 13` and explains why it is disabled.
+- **Balance: unaffected, by construction.** `test/balance-batch.js` already
+  builds a fresh `Game` per run, so every number in `balance-log.md` was measured
+  without the carry-over. No re-batch is owed.
+- **Three regression tests** in `test/determinism.test.js` (16, 16b, 17), each
+  confirmed to fail with the fix reverted: a used Game must replay a token
+  identically to a fresh one; a chained run's own token must replay to the run
+  that was played; and `generate()` must leave every one of those fields at zero
+  — asserted on the fields themselves, so a field added to the constructor and
+  forgotten in `generate()` fails here rather than three months later as an
+  unreproducible replay.
+
+**Next:** Phase 2 — PocketBase schema and rules, upload from the end screen, the
+node verify worker re-simulating with the frozen engine, and the global gallery.
+Note it needs a host, and the repo still has no git remote.

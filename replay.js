@@ -28,9 +28,12 @@
  *  DETERMINISM: seed + per-step inputs + per-layer buys ⇒ identical RNG draw
  *  sequence ⇒ identical hashState. The golden-token test asserts exactly this.
  *
- *  NOTE: mouseX/mouseY are stored full-precision (aim must be bit-identical, so
- *  rounding here would desync). Quantizing aim AT THE SOURCE (Shell + bot) to
- *  shrink share tokens is a deferred size optimization, not a correctness issue.
+ *  NOTE: mouseX/mouseY are stored exactly as the sim consumed them. Since D2
+ *  that is already a 4 px grid (sim.js quantizes at the top of Game.update(),
+ *  before the recorder seam) with full precision inside 48 px of the player —
+ *  so the codec's int16 path is lossless for the grid and escapes to f32 for
+ *  the deadzone. Rounding anything HERE would desync; the source is the only
+ *  place a quantizer may live.
  * ========================================================================== */
 (function () {
   'use strict';
@@ -260,6 +263,115 @@
     const cap = (token.steps || 0) + (token.buys.length) + (slackSteps || 64);
     for (let i = 0; i < cap && !ctrl.finished; i++) game.step(1 / 60);
     return root.hashState(game);
+  }
+
+
+  // -------------------------------------------------------------------------
+  //  Watcher — a token you can scrub (platform plan Phase 1, "Watch").
+  // -------------------------------------------------------------------------
+  //  ReplayController plays a token forward, once, at whatever rate the caller
+  //  steps it. A viewer needs three more things, and none of them belong in the
+  //  controller: a game to play INTO, the ability to go BACKWARDS, and the
+  //  ability to cross a long distance without freezing the page.
+  //
+  //  BACKWARDS IS A REWIND, NOT A REVERSE. The sim has no inverse step and
+  //  never will — the only honest way to reach step N is to start at 0 and take
+  //  N steps. That is cheap (a 143 s run re-sims in about a second of CPU) and
+  //  it is exactly the same code path that produced the run, so a scrub can
+  //  never show you a state the run did not actually pass through.
+  //
+  //  CROSSING IS BUDGETED. seek() spends at most `budget` physical steps per
+  //  call and reports whether it arrived, so the caller drives it from a rAF or
+  //  a timer and the page keeps breathing:
+  //
+  //      while (!w.seek(target, 900)) await yieldFrame();
+  //
+  //  PHYSICAL vs PLAYING steps: a token is indexed by PLAYING steps, and a
+  //  replay spends extra physical steps on the title step and on nothing else
+  //  (the tree is a sim pause the replay never enters). The budget is spent in
+  //  physical steps; progress is measured in playing steps. They differ by a
+  //  handful, which is why every loop here is also bounded by a hard cap.
+  // -------------------------------------------------------------------------
+  class Watcher {
+    /**
+     * @param token   a decoded token (JSON shape) — validated on first reset()
+     * @param opts.Game     Game constructor (defaults to the global)
+     * @param opts.onGame   called with each freshly built game — the place to
+     *                      (re)bind vfx/sfx, which cannot survive a rewind
+     */
+    constructor(token, opts) {
+      const o = opts || {};
+      this.token = token;
+      this._Game = o.Game || root.Game;
+      this._onGame = o.onGame || null;
+      if (!this._Game) throw new ReplayError('Watcher: no Game constructor');
+      this.game = null;
+      this.ctrl = null;
+      this.rebuilds = 0;
+      this.reset();
+    }
+
+    get steps()    { return this.token.steps || 0; }
+    get step()     { return this.ctrl ? this.ctrl.playStep : 0; }
+    get finished() { return !!this.ctrl && this.ctrl.finished; }
+    /** 0..1 — what a scrub bar draws. */
+    get progress() { return this.steps ? Math.min(1, this.step / this.steps) : 0; }
+
+    /** Throw the game away and build a new one at step 0. */
+    reset() {
+      const g = new this._Game({ headless: true });
+      this.ctrl = new ReplayController(this.token);   // validates the token
+      g.controller = this.ctrl;
+      g._stopHeadless = false;
+      g.state = 'title';
+      this.game = g;
+      this.rebuilds++;
+      // Physical-step budget for one full play-through, mirroring simulate():
+      // every playing step, plus the buys, plus slack for the title step.
+      this._cap = this.steps + this.token.buys.length + 64;
+      this._spent = 0;
+      if (this._onGame) this._onGame(g);
+      return g;
+    }
+
+    /**
+     * Take up to `n` physical steps forward. Stops early at the end of the
+     * token or a terminal state. Returns the number of steps actually taken.
+     */
+    advance(n) {
+      let took = 0;
+      for (let i = 0; i < n; i++) {
+        if (this.ctrl.finished || this._spent >= this._cap) break;
+        this.game.step(1 / 60);
+        this._spent++; took++;
+        const st = this.game.state;
+        if (st === 'gameover' || st === 'victory') break;
+      }
+      return took;
+    }
+
+    /**
+     * Move toward playing-step `target`, spending at most `budget` physical
+     * steps. Returns true once there (or once the token runs out). Seeking
+     * backwards rebuilds first — see the note above.
+     */
+    seek(target, budget) {
+      const t = Math.max(0, Math.min(this.steps, target | 0));
+      if (t < this.step) this.reset();
+      if (t <= this.step) return true;
+      const cap = budget > 0 ? budget : 600;
+      for (let i = 0; i < cap; i++) {
+        if (this.step >= t) return true;
+        if (!this.advance(1)) return true;            // finished or capped out
+      }
+      return this.step >= t || this.ctrl.finished;
+    }
+
+    /** Run to the end and return the final hashState — the Phase 1 gate. */
+    finish() {
+      while (!this.ctrl.finished && this._spent < this._cap) this.advance(2000);
+      return root.hashState(this.game);
+    }
   }
 
 
@@ -509,7 +621,7 @@
     return Promise.reject(new ReplayError('codec: unrecognised token input'));
   }
 
-  const api = { Recorder, ReplayController, validateToken, ReplayError, simulate,
+  const api = { Recorder, ReplayController, Watcher, validateToken, ReplayError, simulate,
     encode, decode, pack, unpack, packToString, unpackFromString, decodeAny,
     toBase64Url, fromBase64Url, CODEC_VER };
   for (const k in api) root[k] = api[k];

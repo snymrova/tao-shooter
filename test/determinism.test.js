@@ -349,5 +349,81 @@ test('a capstone refuses to be bought until its category is committed', () => {
   }
 });
 
+
+// 16) A GAME OBJECT IS REUSED. Restart, Play Again and every bot batch chain a
+//     new run onto the same Game — but a token is always re-simulated on a FRESH
+//     one. So a Game that has already played must be indistinguishable from a
+//     new one, or every archived run after the first is a token that describes a
+//     run nobody played.
+//
+//     It was not. world.generate() reset the tiles and forgot the world's own
+//     update clocks (_chainTimer, _corruptionTimer) and its round-robin scan
+//     cursors (_spreadCursor, _reactCursor), so run 2 opened with its background
+//     corruption spread already part-way through its interval and its scan
+//     pointed wherever run 1 stopped. The recorded run was real; its replay was
+//     a different run, diverging within a fifth of a second. Fixed in
+//     SIM_VERSION 14.
+//
+//     Note this holds the INPUT constant by replaying one token on both games.
+//     Letting a bot play both is a different question — a controller carries its
+//     own memory across a chain, exactly as a human does, and is entitled to.
+test('a used Game replays a token identically to a fresh one', () => {
+  const played = new Game({ headless: true });
+  played.controller = new Bot({ skill: 1.0 });
+  played.useSeed(5); played.state = 'title';
+  for (let i = 0; i < 25000 && played.state !== 'gameover' && played.state !== 'victory'; i++)
+    played.step(1 / 60);
+  assert.ok(played.clock > 10, 'the warm-up run should have actually happened');
+
+  for (const seed of [19, 42]) {
+    const token = recordBotRun(seed, 1.0, 3000).token;
+    const onFresh = simulate(new Game({ headless: true }), token, 64);
+    const onUsed = simulate(played, token, 64);
+    assert.strictEqual(onUsed, onFresh,
+      'seed ' + seed + ': the same token replayed differently on a used Game');
+  }
+});
+
+// 16b) And the token a CHAINED run records still describes that run. This is
+//      the failure as a player would meet it: play, press Restart, play again,
+//      then watch the second run back and see a different game.
+test("a chained run's own token replays to the run that was played", () => {
+  const g = new Game({ headless: true });
+  g.controller = new Bot({ skill: 1.0 });
+  const playOut = (seed, record) => {
+    g.useSeed(seed); g.state = 'title';
+    const rec = record ? new Recorder(g).start() : null;
+    for (let i = 0; i < 25000 && g.state !== 'gameover' && g.state !== 'victory'; i++) g.step(1 / 60);
+    return rec ? rec.token({ seed }) : null;
+  };
+  playOut(5, false);                                   // a whole run first, discarded
+  for (const seed of [19, 42]) {
+    const token = playOut(seed, true);
+    assert.strictEqual(simulate(new Game({ headless: true }), token, 64), hashState(g),
+      'seed ' + seed + ': a chained run replayed to a different run');
+  }
+});
+
+// 17) The world's per-run reset is complete, asserted on the fields themselves
+//     rather than only through a 4000-step run — a field added to the
+//     constructor and forgotten in generate() should fail here, loudly, not
+//     three months later as an unreproducible replay.
+test('world.generate() clears every piece of per-run tick state', () => {
+  const g = new Game({ headless: true });
+  g.useSeed(3); g.startRun();
+  const w = g.world;
+  for (let i = 0; i < 600; i++) g.step(1 / 60);   // let the timers and cursors move
+
+  const moved = ['_chainTimer', '_corruptionTimer', '_spreadCursor', '_reactCursor']
+    .filter((k) => w[k] !== 0);
+  assert.ok(moved.length > 0, 'expected the world clocks/cursors to have advanced');
+
+  g.useSeed(3); g.startRun();                     // same world, second run
+  for (const k of ['_chainTimer', '_corruptionTimer', '_spreadCursor', '_reactCursor'])
+    assert.strictEqual(w[k], 0, 'generate() left ' + k + ' at ' + w[k]);
+  assert.strictEqual(w._reactions.length, 0, 'generate() left pending reactions behind');
+  assert.strictEqual(w._spreadBuf.length, 0, 'generate() left the spread scratch behind');
+});
+
 console.log('\n' + (failed ? '✗ ' : '✓ ') + passed + ' passed, ' + failed + ' failed\n');
 process.exit(failed ? 1 : 0);

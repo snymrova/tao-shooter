@@ -58,9 +58,14 @@ const REBIRTH_RADIUS     = 360;     // px: range of the Rebirth spread-resistanc
 // (enemy stats, spawn rules, skill math, RNG usage). Replay tokens carry this; a
 // mismatch means an old token would re-sim WRONG, so the renderer refuses it
 // instead of producing a garbage clip. (CQ3)
-const SIM_VERSION = 13;  // Aim quantization at the sim boundary (platform plan D2):
-                         // input.mouseX/Y snap to a 4 px world grid outside a 48 px
-                         // close-range deadzone, so a replay token stores integers.
+const SIM_VERSION = 14;  // world.generate() now resets the world's own update
+                         // clocks and round-robin scan cursors. Run 1 of a game is
+                         // byte-identical (they were already zero) — but every
+                         // CHAINED run (Restart, Play Again, a bot batch) used to
+                         // inherit run 1's spread phase and cursor position, so its
+                         // token re-simulated to a different run on a fresh game.
+                         // No token can be told apart from a good one without
+                         // re-simulating it, so the whole of v13 is retired.
 
 // ---------- aim quantization (platform plan D2) ----------
 // A replay token stores mouse aim once per input CHANGE, so a mouse that moves

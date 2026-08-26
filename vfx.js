@@ -116,14 +116,23 @@
       return x >= v.x - pad && x <= v.x + v.w + pad && y >= v.y - pad && y <= v.y + v.h + pad;
     }
 
+    // Drop every live particle and every one-shot render flourish. A run start
+    // does this; so does the gallery after a scrub, which fast-forwards the sim
+    // with the renderer detached and would otherwise arrive carrying a whole
+    // minute of queued sparks.
+    clear() {
+      this._n = 0; this.banner = null; this._view = null;
+      this.vignette = 0; this.minQuality = this.quality;
+      this.recoil = 0; this.zoomPunch = 0;
+      this._muzzle = 0; this._ghostAcc = 0;
+      this.purifyStreak = 0; this._purifyLast = -99;
+      return this;
+    }
+
     attach(game) {
       if (!game || !game.on) return this;
       this._game = game;
-      game.on('runStart', () => { this._n = 0; this.banner = null; this._view = null;
-                                  this.vignette = 0; this.minQuality = this.quality;
-                                  this.recoil = 0; this.zoomPunch = 0;
-                                  this._muzzle = 0; this._ghostAcc = 0;
-                                  this.purifyStreak = 0; this._purifyLast = -99; });
+      game.on('runStart', () => this.clear());
       game.on('shotFired', (d) => this._onShot(d));
       game.on('reaction', (d) => this._onReaction(d));
       game.on('terraform', (d) => this._onTerraform(d));
