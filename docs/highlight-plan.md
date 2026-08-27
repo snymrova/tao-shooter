@@ -166,8 +166,11 @@ it done, one pass in the Chrome extension on the live page:
 
 ## Loose ends
 
-- `og:url` / `og:image` in `index.html` are hard‑coded to
-  `https://snymrova.github.io/tao-shooter/` — set once GitHub Pages is up.
+- ~~`og:url` / `og:image` in `index.html` are hard‑coded to
+  `https://snymrova.github.io/tao-shooter/`~~ — Pages is up as of 2026-08-27 and
+  the hard‑coded origin is now the real one. `assets/og.png` had to be
+  force‑added; `*.png` is gitignored and only `assets/atlas/*.png` was excepted,
+  so the card the head has pointed at all along would have 404'd on launch.
 - The full‑run recorder stays opt‑in; Steps 1–2 make the highlight good enough
   that it could become the *only* video path later. Don't remove yet.
 

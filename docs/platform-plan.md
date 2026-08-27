@@ -46,7 +46,7 @@ So: three surfaces, one sim.
 | Frozen-engine loading at runtime | `engine-loader.js` | ✅ Any `engine/v<N>/` bundle loads into its own namespace; old runs verify and replay |
 | Run telemetry persistence | `telemetry.js` | ❌ In-memory, gone on reload |
 | Network layer | — | ❌ None. `fetch()` appears twice, both local assets |
-| Deployment | `git remote` | ❌ Empty. Never pushed |
+| Deployment | GitHub Pages | ✅ Live at `snymrova.github.io/tao-shooter` (2026-08-27) |
 
 ## 2. Measured foundations
 
@@ -200,9 +200,9 @@ only through the API with a rate limit; `jobs` and `posts` admin-only.
 | **6** | **Ops** | Backups, health checks, disk budget, runbook, cost sheet | Restore from backup verified once |
 
 Phases 0–1 need no infrastructure and no deployment. Phase 2 is the first that
-requires a host — and note the repo still has **no git remote**, so the game
-itself is not published yet; that has to happen before a shared gallery means
-anything.
+requires a host for the backend. The game itself is now published — GitHub
+Pages, 2026-08-27 — which is the precondition for a shared gallery meaning
+anything; a PocketBase host is still to be chosen.
 
 ---
 
@@ -401,4 +401,6 @@ needs, so it is built here where it can be watched with a human eye.
 node verify worker re-simulating with the frozen engine, and the global gallery.
 The verifier's core now exists and runs in both node and the browser
 (`Engines.load` + `endHash`); what is missing is the transport, the schema and
-the queue. Note it needs a host, and the repo still has no git remote.
+the queue, and a host to run them on. The game is live on GitHub Pages as of
+2026-08-27 (`https://snymrova.github.io/tao-shooter/`), so the front end a
+global gallery would attach to exists and is public.
