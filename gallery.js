@@ -20,10 +20,22 @@
  * does not pretend otherwise — see test/watch.test.js, which asserts that any
  * order of scrubbing still ends on the recorded end hash.
  *
- * WHAT IT REFUSES TO DO. A run recorded on a different SIM_VERSION is shown,
- * counted and deletable, but not watchable: re-simulating it on this build
- * would produce a different run and say nothing about it. The card says so.
- * Loading the frozen `engine/v<N>/` bundle for those is platform plan Phase 2.
+ * AN OLD RUN IS WATCHED ON ITS OWN BUILD. Re-simulating a run on a build that
+ * is not the one that recorded it produces a confident, wrong answer, so the
+ * gallery used to refuse. It no longer has to: `engine-loader.js` loads the
+ * frozen `engine/v<N>/` bundle matching the token's `sv` into its own namespace
+ * and the replay runs on THAT sim — old rules, old balance, old bugs — while
+ * still drawing through today's Shell. Only the sim is frozen; the eyes are not.
+ *
+ * AND IT IS CHECKED FIRST. A token is a claim, and until it has been
+ * re-simulated it is only a claim — the bug that forced SIM_VERSION 14 proved a
+ * card can advertise a victory whose token replays to a death (see TODOS.md). A run
+ * on an older build is verified before it is shown: played to the end
+ * headlessly on its own engine, compared against the state it says it ended on,
+ * and the verdict is kept (`RunStore.markVerified`) so it is paid once. A run
+ * that does not reproduce is not hidden and not silently played — it is labelled
+ * as a broken record and stays deletable. Phase 2 makes the same comparison
+ * server-side; this is that worker, running in the page.
  *
  *   Gallery.create().attach(game, shell) -> gallery
  *   gallery.open() / .close() / .toggle() / .watch(id) / .stopWatch()
@@ -143,6 +155,10 @@
       const f = (FILTERS.find((x) => x[0] === this.filter) || FILTERS[0])[2];
       let entries = [];
       try { entries = await root.RunStore.list({ sort: this.sort }); } catch (e) { entries = []; }
+      // Which frozen builds are on disk decides what a card's button says, and
+      // the answer must be in hand BEFORE the cards are drawn — a button that
+      // changes its mind a moment later reads as a bug. One fetch, memoized.
+      if (root.Engines) { try { await root.Engines.index(); } catch (e) { /* degrade */ } }
 
       // Keep only what a card draws. The rows carry a 13 KB token each and this
       // reference is the difference between a 10 MB gallery and a 300 KB one.
@@ -157,6 +173,8 @@
         clean: ((e.summary && e.summary.cleanPct) || 0) * 100,
         anchors: (e.summary && e.summary.anchorsDestroyed) || 0,
         poster: e.poster || null,
+        endHash: e.endHash || null,
+        verified: e.verified || null,
       })).filter(f);
       entries = null;
 
@@ -174,7 +192,8 @@
     }
 
     _card(r) {
-      const stale = (root.SIM_VERSION != null && r.sv != null && r.sv !== root.SIM_VERSION);
+      const st = this._playability(r);
+      const stale = st.stale;
       const won = r.outcome === 'victory';
 
       const el = document.createElement('div');
@@ -189,10 +208,18 @@
         img.src = src; img.alt = '';
         shot.appendChild(img);
       } else {
-        // Posters age out before runs do (runstore POSTER_KEEP) — say so rather
-        // than showing a broken frame.
+        // Posters age out before runs do (runstore POSTER_KEEP), and a bare glyph
+        // reads as a broken image rather than as a thumbnail that was dropped on
+        // purpose. The run itself is untouched — say that, or the card looks like
+        // damage.
         shot.classList.add('noshot');
-        shot.textContent = '☯';
+        const glyph = document.createElement('span');
+        glyph.className = 'noshot-glyph';
+        glyph.textContent = '☯';
+        const cap = document.createElement('span');
+        cap.className = 'noshot-cap';
+        cap.textContent = 'thumbnail aged out · run intact';
+        shot.appendChild(glyph); shot.appendChild(cap);
       }
       const badge = document.createElement('span');
       badge.className = 'run-outcome ' + (won ? 'win' : 'loss');
@@ -202,6 +229,15 @@
         const d = document.createElement('span');
         d.className = 'run-daily'; d.textContent = 'Daily';
         shot.appendChild(d);
+      }
+      // Which sim recorded it. On the poster, not in the actions row: the row
+      // has a delete button in it and nothing may push that off the card.
+      if (stale) {
+        const tag = document.createElement('span');
+        tag.className = 'run-build';
+        tag.textContent = 'Build ' + r.sv;
+        tag.title = st.why;
+        shot.appendChild(tag);
       }
       el.appendChild(shot);
 
@@ -238,17 +274,12 @@
 
       const watch = document.createElement('button');
       watch.className = 'btn small primary';
-      if (stale) {
-        watch.textContent = 'Build ' + r.sv;
-        watch.disabled = true;
-        watch.title = 'Recorded on sim build ' + r.sv + ', this one is '
-                    + root.SIM_VERSION + '. Re-simulating it here would produce a '
-                    + 'different run, so the gallery will not pretend to show it.';
-      } else {
-        watch.textContent = '▶ Watch';
-        watch.onclick = () => this.watch(r.id);
-      }
+      watch.textContent = st.label;
+      watch.title = st.why;
+      if (st.can) watch.onclick = () => this.watch(r.id, watch);
+      else watch.disabled = true;
       acts.appendChild(watch);
+
 
       const pin = document.createElement('button');
       pin.className = 'btn small' + (r.pinned ? ' on' : '');
@@ -298,24 +329,139 @@
       $('galFootText').textContent = parts.join(' · ');
     }
 
+    // ---- can this card be played, and does it tell the truth? ----------------
+
+    /**
+     * One place decides what a Watch button says, because three states used to
+     * be two and the third (a run whose own token disagrees with it) is the one
+     * that matters most.
+     *
+     *   live build            -> play it
+     *   older build, frozen    -> check it once, then play it
+     *   older build, no bundle -> cannot be played honestly, and says why
+     *   checked and wrong      -> named as a broken record, never played
+     */
+    _playability(r) {
+      const live = root.SIM_VERSION;
+      const stale = (live != null && r.sv != null && r.sv !== live);
+      if (!stale) return { stale: false, can: true, label: '▶ Watch', why: 'Replay this run' };
+
+      const bad = r.verified && r.verified.ok === false;
+      if (bad) return { stale, can: false, label: 'Record broken',
+        why: 'Re-simulated on build ' + r.sv + ' and it does not reproduce what this '
+           + 'card claims' + (r.verified.why ? ' (' + r.verified.why + ')' : '')
+           + '. The run was real; its recording is not. Nothing can replay it.' };
+
+      const have = root.Engines && root.Engines.available(r.sv);
+      if (!have) return { stale, can: false, label: 'Build ' + r.sv,
+        why: 'Recorded on sim build ' + r.sv + ', this one is ' + live + ', and there is '
+           + 'no frozen engine/v' + r.sv + '/ to run it on. Replaying it here would '
+           + 'produce a different run, so the gallery will not pretend to show it.' };
+
+      const ok = r.verified && r.verified.ok === true;
+      return { stale, can: true,
+        label: ok ? '▶ Watch' : '▶ Check & watch',
+        why: 'Recorded on sim build ' + r.sv + '. It will be replayed on the frozen '
+           + 'engine/v' + r.sv + '/ bundle — that build\'s rules, today\'s renderer'
+           + (ok ? ', and it has already been checked against what it claims.'
+                 : '. It is checked against what it claims first, which takes a moment.') };
+    }
+
+    /**
+     * Play the token to the end on its own engine and see whether it arrives
+     * where the card says it does. Exact when the run carries an `endHash`;
+     * runs archived before that field existed fall back to outcome + length,
+     * which is coarse but caught the real case that motivated all of this (a
+     * card reading *victory, 68.8 s* whose token replayed to *gameover at 18 s*).
+     *
+     * Synchronous and blocking, ~1 s for a two-minute run. That is why the
+     * verdict is stored, and why the caller puts the button in a working state
+     * before calling it.
+     */
+    _verify(ns, token, r) {
+      let w;
+      try { w = new ns.Watcher(token); }
+      catch (e) { return { ok: false, why: 'token rejected: ' + (e && e.message) }; }
+      const hash = w.finish();
+      const state = w.game.state;
+
+      if (r.endHash) {
+        return hash === r.endHash
+          ? { ok: true, sv: r.sv }
+          : { ok: false, sv: r.sv, why: 'end state ' + hash + ', recorded ' + r.endHash };
+      }
+      if (state !== r.outcome)
+        return { ok: false, sv: r.sv, why: 'replays to ' + state + ', card says ' + r.outcome };
+      // The controller stops at the token's last step; a diverged run dies before
+      // it. Two steps of slack covers the title step the replay spends and nothing
+      // wider — the failure this catches is measured in thousands of steps.
+      if (r.steps && Math.abs(w.step - r.steps) > 2)
+        return { ok: false, sv: r.sv,
+                 why: 'ends at step ' + w.step + ', recorded ' + r.steps };
+      return { ok: true, sv: r.sv, coarse: true };
+    }
+
     // ---- watching ------------------------------------------------------------
-    async watch(id) {
+    async watch(id, btn) {
       if (this._w) return;
       const shell = this.shell;
-      let token = null, entry = null;
+      let token = null, entry = null, ns = root;
+      const label = btn ? btn.textContent : '';
+      const busy = (t) => { if (btn) { btn.disabled = true; btn.textContent = t; } };
+      // Put the button back the way it was found. Some exits from here do not
+      // re-render the grid, and a button still reading "Loading build 13…" after
+      // a failure is a worse lie than the one this whole path exists to prevent.
+      const idle = () => { if (btn) { btn.disabled = false; btn.textContent = label; } };
       try {
         entry = await root.RunStore.get(id);
-        token = await root.RunStore.token(id);
+        if (!entry) return this._note('That run is no longer stored.');
+
+        // The sim that recorded it, not the sim that is running. For a run on
+        // this build these are the same object and nothing is loaded.
+        if (root.Engines && entry.sv != null && entry.sv !== root.SIM_VERSION) {
+          busy('Loading build ' + entry.sv + '…');
+          ns = await root.Engines.load(entry.sv);
+        }
+        token = await root.RunStore.token(id, ns);
       } catch (e) {
+        idle(); await this.render();
         return this._note('Could not read that run: ' + (e && e.message));
       }
-      if (!token) return this._note('That run is no longer stored.');
+      if (!token) { idle(); return this._note('That run is no longer stored.'); }
+
+      // Verify an old-build run before showing it, once ever. A run on the live
+      // build is not checked here: the engine that recorded it is the engine
+      // about to replay it, and a second full re-sim would cost a second of
+      // stutter to learn nothing.
+      const row = this.rows.find((x) => x.id === id) || entry;
+      if (ns !== root && !(entry.verified && entry.verified.ok === true)) {
+        busy('Checking…');
+        // Yield first: the check blocks, and a button that never repaints before
+        // it does looks like a dead click.
+        await new Promise((r) => setTimeout(r, 0));
+        let v;
+        try { v = this._verify(ns, token, Object.assign({}, row, { endHash: entry.endHash, steps: entry.steps })); }
+        catch (e) { v = { ok: false, why: 'check failed: ' + (e && e.message) }; }
+        try { await root.RunStore.markVerified(id, v); } catch (e) { /* verdict is still good for this session */ }
+        if (!v.ok) {
+          idle(); await this.render();
+          return this._note('That run does not reproduce on build ' + entry.sv
+            + ' — ' + v.why + '. The run happened; the recording of it is wrong.');
+        }
+        await this.render();
+      }
+      idle();
 
       let watcher;
       const w = {
         entry, playing: true, speed: 1, target: null, seeking: false,
         vfx: null, sfx: null, bgm: null, raf: null, dragging: false,
         savedVfx: shell.vfx, savedEnding: shell._ending, closed: false,
+        // The Shell's per-run HUD state (the "held" moment, the tree pip) is
+        // shared with the live game; a replay gets a blank one and gives the
+        // live run's back untouched. See Shell._hudSwap.
+        savedHud: shell._hudSwap ? shell._hudSwap(null) : null,
+        engine: (ns !== root) ? ns.__engine : null,
       };
       // Every game the Watcher builds — the first, and one per rewind — gets its
       // own renderer and its own mixer. A rebuilt game with the old vfx bound to
@@ -336,9 +482,10 @@
       };
 
       try {
-        watcher = new root.Watcher(token, { onGame: bind });
+        watcher = new ns.Watcher(token, { onGame: bind });
       } catch (e) {
         shell.vfx = w.savedVfx;
+        if (w.savedHud && shell._hudSwap) shell._hudSwap(w.savedHud);
         if (w.sfx) w.sfx.dispose();
         return this._note(e && e.name === 'ReplayError'
           ? 'That run cannot be replayed on this build: ' + e.message
@@ -411,6 +558,7 @@
       w.bgm = null;
       shell.vfx = w.savedVfx;
       shell._ending = w.savedEnding;
+      if (w.savedHud && shell._hudSwap) shell._hudSwap(w.savedHud);
       $('watchBar').classList.remove('on');
       $('hud').classList.remove('active');
       // Hand the loop back exactly the way share.js does after a clip render.

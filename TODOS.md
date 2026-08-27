@@ -30,21 +30,49 @@
   the constructor and forgotten in `generate()` fails loudly rather than three
   months later as an unreproducible replay.
 
-### Gallery follow-ups (2026-08-27, after Phase 1)
+### ~~Gallery follow-ups~~ — RESOLVED 2026-08-27 (`engine-loader.js`)
 
-- **A stale run is a dead end.** `engine/v<N>/` bundles exist and
-  `npm run engine:check` proves they replay — but nothing loads them at runtime,
-  so a v13 run in the gallery can only be looked at and deleted. Loading the
-  frozen bundle matching a token's `sv` is what makes D3 pay off, and it is the
-  same machinery the Phase 2 verify worker needs.
-- **Watch has no ghost of the live game's HUD niceties** — `_tickHeld` and
-  `_tickTaoPip` are Shell state shared between the live game and the replay, so
-  a pip can flash out of context. Cosmetic, one run of the eye to confirm.
-- **Poster eviction is invisible.** Past `POSTER_KEEP` (200) a card falls back
-  to a ☯ glyph. Correct, but the card does not say the run is still watchable —
-  it just looks broken. A one-line caption would fix it.
+Three of the four are done; the fourth is Phase 2 by definition.
+
+- ~~**A stale run is a dead end.**~~ `engine-loader.js` loads any
+  `engine/v<N>/` bundle into its own namespace at runtime, so a run recorded on
+  an older build replays on *that* build while drawing through today's Shell.
+  Verified in Chrome: a v13 run watched inside a page running v14.
+- ~~**Watch inherits the live game's HUD state.**~~ `Shell._hudSwap()` swaps the
+  per-run HUD fields (`_heldArm/_heldAt/_heldDone`, `_affordPrev/_pipUntil/
+  _pipOn`) out for a watch and hands them back on close. The list lives next to
+  the code that owns those fields, not in gallery.js, so adding one does not
+  silently break the swap.
+- ~~**Poster eviction is invisible.**~~ An aged-out card now reads *thumbnail
+  aged out · run intact* under the glyph.
 - **No upload path yet.** `RunStore.markUploaded` exists and nothing calls it;
-  that is Phase 2's end-screen upload.
+  that is Phase 2's end-screen upload. `markVerified` now *is* called — the
+  gallery checks an old-build run before showing it.
+
+### The hole the sandbox found: free cross-module references (2026-08-27)
+
+Loading a frozen engine means loading a second `sim.js` in a page that already
+has one, and every sim module exports by assigning to the global object. The
+loader's first mechanism — evaluate each module inside a function whose
+parameters shadow `window`/`self`/`globalThis`, so its `root` is a plain object
+we own — handles everything that goes through `root`. It is not everything:
+
+- `replay.js` reads **`TOOL_BY_ID`**, `TOOLS` and `SKILL_DEFS` as free variables
+- `bot.js` reads **`mulberry32`**, `SKILL_DEFS` and `TERRAIN_EFFECTS`
+
+Those resolve only because sim.js dumped them on the global object — the exact
+pollution the loader exists to avoid. Shadowed, they throw `TOOL_BY_ID is not
+defined`, and never at load: **the first time the player uses a tool, mid-run.**
+
+Fixed by wrapping each module in `with (ns)` so the sandbox supplies a *scope*,
+not just a handle. Costs 1.65× on a re-sim (353 ms vs 214 ms for 1800 steps),
+paid once per old run on a cached background check; live play never enters the
+loader. `test/engine-loader.test.js` records a run with tool uses on the frozen
+engine and replays it, which is the regression test — it fails with the `with`
+removed. The underlying style issue (a module reaching for another module's
+export as a bare global) is left alone deliberately: those files are frozen in
+`engine/v13/` and `engine/v14/` and cannot be edited, and the working copies
+must stay byte-identical to v14 or `npm run freeze` is right to complain.
 
 ### Phase 4 sim batch — SHIPPED 2026-08-26 (SIM_VERSION 12)
 

@@ -26,9 +26,9 @@
  * in-memory store with the same API: the gallery still works for this session,
  * exactly the bargain storage.js already makes.
  *
- *   await RunStore.put({ run, token, poster, seed, dailyKey })  -> entry
+ *   await RunStore.put({ run, token, poster, seed, dailyKey, endHash })  -> entry
  *   await RunStore.list({ sort, limit, offset, filter })        -> [entry]
- *   await RunStore.get(id)  / .token(id) / .del(id) / .pin(id, on)
+ *   await RunStore.get(id)  / .token(id, engine) / .del(id) / .pin(id, on)
  *   await RunStore.stats()                                      -> {count, bytes, ...}
  * ========================================================================== */
 (function () {
@@ -195,6 +195,12 @@
       rank: summary.rank || '',
       outcome: summary.outcome || 'gameover',
       steps: opts.steps || (opts.token && opts.token.steps) || 0,
+      // The state hash the run actually ended on. A token plus an end hash is a
+      // CHECKABLE claim: re-simulate on the matching frozen engine and the two
+      // either agree or the record is not of the run that was played. Runs saved
+      // before this field existed have null and fall back to a coarser check
+      // (outcome + length) — see gallery.js `_verify`.
+      endHash: (opts.endHash != null ? String(opts.endHash) : null),
       summary,
       token: bytes,
       poster: await toPoster(opts.poster),
@@ -239,11 +245,20 @@
   const get = (id) => _get(id);
   const del = (id) => _del(id);
 
-  /** The stored token, decoded back into the shape ReplayController wants. */
-  async function token(id) {
+  /**
+   * The stored token, decoded back into the shape ReplayController wants.
+   *
+   * `engine` is an optional namespace from engine-loader.js — the FROZEN build
+   * the run was recorded on. Today every bundle speaks codec v2 so the live
+   * decoder would do, but the codec is versioned for the same reason the sim is,
+   * and a run must be read by the build that wrote it or not at all.
+   */
+  async function token(id, engine) {
     const e = await _get(id);
     if (!e) return null;
-    const decode = root.unpack || (root.Replay && root.Replay.unpack);
+    const src = engine || root;
+    const decode = src.unpack || (src.Replay && src.Replay.unpack)
+                || root.unpack || (root.Replay && root.Replay.unpack);
     if (!decode) throw new Error('RunStore.token: replay.js not loaded');
     return decode(e.token);
   }
@@ -252,6 +267,19 @@
     const e = await _get(id);
     if (!e) return null;
     e.pinned = on !== false;
+    await _put(e);
+    return e;
+  }
+
+  /**
+   * Remember whether this run's token re-simulates to the state it claims. The
+   * check costs about a second of CPU, so it is paid once and kept: `{ at, ok,
+   * sv, why }`. Phase 2 will write the same field from the server's verdict.
+   */
+  async function markVerified(id, info) {
+    const e = await _get(id);
+    if (!e) return null;
+    e.verified = Object.assign({ at: Date.now() }, info || {});
     await _put(e);
     return e;
   }
@@ -319,7 +347,7 @@
   function _forceMemory(on) { _useMemory = on !== false; _dbPromise = null; return _useMemory; }
 
   const api = { put, list, get, del, token, pin, markUploaded, prune, stats, clear,
-                summarize, hashBytes, _forceMemory,
+                summarize, hashBytes, markVerified, _forceMemory,
                 MAX_RUNS, POSTER_KEEP, SUMMARY_FIELDS };
   root.RunStore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

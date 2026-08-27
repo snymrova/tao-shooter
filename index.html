@@ -247,11 +247,22 @@
   .run-card:hover { border-color: #4a4356; transform: translateY(-2px); }
   .run-card.won { border-color: rgba(95,206,122,0.30); }
   .run-card.won:hover { border-color: rgba(95,206,122,0.6); }
-  .run-card.stale { opacity: 0.62; }
+  /* An older build is no longer a dead card — engine-loader.js can play it — so
+     it is marked, not greyed out. Only a card whose record failed its check
+     still reads as unavailable, and its button says so in words. */
+  .run-card.stale { border-style: dashed; }
+  .run-build {
+    position: absolute; left: 8px; top: 8px; font-size: 10px; letter-spacing: 2px;
+    text-transform: uppercase; padding: 2px 8px; border-radius: 10px; color: var(--ink-dim);
+    background: rgba(10,10,15,0.78); border: 1px solid #36323c; white-space: nowrap;
+  }
   .run-shot { position: relative; aspect-ratio: 16 / 10; background: #0d0c12; overflow: hidden; }
   .run-shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .run-shot.noshot { display: flex; align-items: center; justify-content: center;
-                     font-size: 40px; color: #2c2833; }
+  .run-shot.noshot { display: flex; flex-direction: column; align-items: center;
+                     justify-content: center; gap: 6px; color: #2c2833; }
+  .run-shot.noshot .noshot-glyph { font-size: 40px; line-height: 1; }
+  .run-shot.noshot .noshot-cap { font-size: 9px; letter-spacing: 1.5px;
+                                 text-transform: uppercase; color: #3a3543; }
   .run-outcome {
     position: absolute; left: 8px; bottom: 8px; font-size: 10px; letter-spacing: 2px;
     text-transform: uppercase; padding: 2px 8px; border-radius: 10px;
@@ -274,7 +285,11 @@
   .run-head span { font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: var(--yang); }
   .run-meta { font-size: 11px; letter-spacing: 1px; color: var(--ink-dim); }
   .run-meta.dim { opacity: 0.7; }
-  .run-acts { display: flex; gap: 6px; margin-top: 8px; align-items: center; }
+  .run-acts { display: flex; gap: 6px; margin-top: 8px; align-items: stretch; }
+  /* The primary button's text varies from "▶ Watch" to "Record broken", and the
+     delete button must never be the one pushed off the card. */
+  .run-acts .btn.primary { flex: 1 1 auto; min-width: 0; }
+  .run-acts .btn.danger { flex: 0 0 auto; margin-left: auto; }
   .run-acts .btn { margin-top: 0; }
   .btn.small.primary { background: linear-gradient(135deg, var(--ember1), var(--ember2)); }
   .btn.small.on { color: var(--yang); border-color: var(--ember-edge); }
@@ -795,6 +810,11 @@ class Shell {
       seed: game._seed,
       sv: window.SIM_VERSION,
       steps: share.token.steps,
+      // What the run ended on, so the archive can be CHECKED rather than
+      // believed: the gallery re-simulates the token on the frozen build that
+      // recorded it and compares. Cheap here (one hash), and it is the same
+      // comparison the Phase 2 verify worker will make server-side.
+      endHash: window.hashState ? window.hashState(game) : null,
       dailyKey: this._dailyRun ? this._dailyKey : '',
       poster: share.snapshot,          // the frozen final frame, downscaled by the store
     }).then(() => { if (this.gallery) this.gallery.refreshEntry(); })
@@ -1072,6 +1092,27 @@ class Shell {
     this._heldDone = true; this._heldAt = -1;
     if (this.vfx) this.vfx.softBanner('held', 'you did not fall', '#ffd27a', 2.6);
     if (this.sfx) this.sfx.held();
+  }
+
+  // The per-run HUD state above is exactly that — PER RUN. The gallery watches a
+  // replay through this same Shell, so without a swap a stored run would inherit
+  // the live run's "held" (already spent -> never rings) and its pip crossing
+  // (flashes out of context), and hand back whatever it left behind. Swap out on
+  // the way in, swap back on the way out; the fields live here, next to the code
+  // that owns them, so adding one does not silently break the swap.
+  _hudSwap(next) {
+    const prev = { heldArm: this._heldArm, heldAt: this._heldAt, heldDone: this._heldDone,
+                   affordPrev: this._affordPrev, pipUntil: this._pipUntil, pipOn: this._pipOn };
+    const n = next || {};
+    this._heldArm = n.heldArm !== undefined ? n.heldArm : true;
+    this._heldAt = n.heldAt !== undefined ? n.heldAt : -1;
+    this._heldDone = !!n.heldDone;
+    this._affordPrev = !!n.affordPrev;
+    this._pipUntil = n.pipUntil || 0;
+    this._pipOn = !!n.pipOn;
+    const pip = document.getElementById('hudTaoPip');
+    if (pip) pip.classList.toggle('on', this._pipOn);
+    return prev;
   }
 
   // Tree affordability pip (item 20): the tree is behind a key nobody is told
@@ -1645,6 +1686,7 @@ document.addEventListener('DOMContentLoaded', () => {
 <script src="director.js"></script>
 <script src="bot.js"></script>
 <script src="replay.js"></script>
+<script src="engine-loader.js"></script>
 <script src="runstore.js"></script>
 <script src="gallery.js"></script>
 <script src="harness.js"></script>

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Tao Shooter \u2014 deterministic, replay-token, self-sharing arena shooter",
   "scripts": {
-    "test": "node test/determinism.test.js && node test/codec.test.js && node test/watch.test.js && node test/runstore.test.js && node test/webm-fix.test.js && node test/pick-window.test.js && node tools/freeze-engine.js --check",
+    "test": "node test/determinism.test.js && node test/codec.test.js && node test/watch.test.js && node test/engine-loader.test.js && node test/runstore.test.js && node test/webm-fix.test.js && node test/pick-window.test.js && node tools/freeze-engine.js --check",
     "serve": "python3 -m http.server 8000",
     "freeze": "node tools/freeze-engine.js",
     "engine:check": "node tools/freeze-engine.js --check"

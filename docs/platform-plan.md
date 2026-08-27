@@ -43,6 +43,7 @@ So: three surfaces, one sim.
 | Best-window scorer | `share.js` `pickWindow` | ✅ Pure, unit-tested |
 | Challenge link | `share.js:480` | ⚠️ `?seed=N&m=MM` — a challenge, not a run |
 | Cross-run persistence | `storage.js` + `runstore.js` | ✅ Phase 1: every run archived, browsable, watchable |
+| Frozen-engine loading at runtime | `engine-loader.js` | ✅ Any `engine/v<N>/` bundle loads into its own namespace; old runs verify and replay |
 | Run telemetry persistence | `telemetry.js` | ❌ In-memory, gone on reload |
 | Network layer | — | ❌ None. `fetch()` appears twice, both local assets |
 | Deployment | `git remote` | ❌ Empty. Never pushed |
@@ -333,6 +334,71 @@ measured case: a card reading *victory, 68.8 s* replayed to a *gameover at 18 s*
   forgotten in `generate()` fails here rather than three months later as an
   unreproducible replay.
 
+### Gallery follow-ups — frozen engines load at runtime — **SHIPPED 2026-08-27**
+
+*`npm test` 59/59 across seven suites (19 determinism + 8 codec + 7 watch + 9
+engine-loader + 6 run store + 4 webm-fix + 6 pick-window), plus the frozen-engine
+check. Verified in Chrome 145 over HTTP, driven by CDP: a v13 run recorded in
+node was archived to IndexedDB, checked, and watched on the v13 bundle inside a
+page running v14 — 6/6 module digests verified, bundle loaded in 77 ms, live
+globals untouched. Two deliberately dishonest v13 records (a wrong `endHash`,
+and a no-hash card claiming a victory) were both refused and labelled, neither
+played. A real bot run played in the page to a natural victory (seed 7, 235 s,
+14081 steps) archived `endHash: ca09d4f2` and re-simulates to `ca09d4f2`.*
+
+The bundles in `engine/v<N>/` had been frozen since Phase 0 and nothing loaded
+them, so D3's promise — an old run still replays exactly — had never once been
+kept. A card from an older build could only be looked at and deleted. This is
+the piece that pays it off, and it is the same machinery Phase 2's verify worker
+needs, so it is built here where it can be watched with a human eye.
+
+- **`engine-loader.js`.** `await Engines.load(sv)` returns a namespace holding
+  that build's `Game`, `WorldGrid`, `Watcher`, `hashState` — the whole sim,
+  isolated. Every sim module exports by assigning to the global object, so a
+  second engine loaded the ordinary way would silently *replace* the live one
+  mid-run. Instead each module is evaluated inside a function whose parameters
+  shadow `window`/`self`/`globalThis`, wrapped in `with (ns)`. The parameter
+  shadowing handles the `root` handle; the `with` handles what the shadowing
+  missed, and it took a real failure to find it: `replay.js` reads `TOOL_BY_ID`,
+  `TOOLS` and `SKILL_DEFS` as *free variables*, and `bot.js` reads `mulberry32`
+  and `TERRAIN_EFFECTS` — references that only ever resolved because of the
+  global pollution the loader exists to avoid. Without a scope, recording on a
+  frozen engine dies with `TOOL_BY_ID is not defined` the first time a tool is
+  used: never at load, always mid-run. `with` costs 1.65× on a re-sim (353 ms vs
+  214 ms for 1800 steps) and it is paid on a cached background check of an old
+  run; live play never enters the loader.
+- **`load(sv)` for the running build returns the live globals** and fetches
+  nothing. Two engines are only ever in memory when there is a reason.
+- **A bundle is checked before it is evaluated.** The manifest carries a sha256
+  per module; where SubtleCrypto exists (any secure context, localhost included)
+  the fetched bytes are compared and a mismatch is refused. A frozen engine that
+  is not the one that was frozen replays confidently and wrongly, which is the
+  precise failure D3 exists to prevent.
+- **A token is a claim until it is checked.** Runs now store `endHash`, the
+  state they actually ended on, and an old-build run is re-simulated to the end
+  on its own engine before it is shown. Match → watchable, and the verdict is
+  kept (`RunStore.markVerified`) so the second is free. Mismatch → the card says
+  *Record broken*, in words, and stays deletable. An older build's card wears a
+  `Build 13` badge on its poster beside `Daily` — in the actions row it pushed
+  the delete button off the card. Runs archived before `endHash`
+  existed fall back to outcome + length, which is coarse but catches the case
+  that motivated all of this (*victory, 68.8 s* replaying to *gameover at 18 s*).
+  Runs on the live build are not re-checked: the engine that recorded them is
+  the engine about to replay them.
+- **`test/engine-loader.test.js`** (9): two builds side by side and distinct,
+  the globals untouched, each bundle replaying its own frozen fixtures, a
+  tampered module refused (the test confirmed to FAIL with the digest check
+  disabled, so it is a gate and not decoration), a
+  pre-Watcher build still scrubbing, and a frozen engine *recording* a run with
+  tool uses in it — the last is the regression test for the free-variable hole.
+- **Two cosmetics from the same list.** An aged-out poster now says *thumbnail
+  aged out · run intact* instead of looking like a broken image, and the Shell's
+  per-run HUD state (the "held" moment, the tree pip) is swapped out for a watch
+  and handed back on close, so a replay no longer inherits the live run's or
+  leaves its own behind.
+
 **Next:** Phase 2 — PocketBase schema and rules, upload from the end screen, the
 node verify worker re-simulating with the frozen engine, and the global gallery.
-Note it needs a host, and the repo still has no git remote.
+The verifier's core now exists and runs in both node and the browser
+(`Engines.load` + `endHash`); what is missing is the transport, the schema and
+the queue. Note it needs a host, and the repo still has no git remote.
