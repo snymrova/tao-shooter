@@ -142,6 +142,13 @@
   }
 
   function baseUrl() {
+    // Normally the page's own origin, which is the right answer for a player
+    // sharing from the deployed game. The studio (studio/render.js) renders on
+    // http://127.0.0.1:<random port>, and a clip whose call to action is a
+    // loopback address is a clip with no call to action — so it sets
+    // PUBLISH_URL to where the game actually lives. The published origin is a
+    // property of the deployment, never of the machine that drew the frames.
+    if (root.PUBLISH_URL) return String(root.PUBLISH_URL);
     return location.origin + location.pathname;
   }
 

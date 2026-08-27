@@ -71,6 +71,15 @@
       this._purifyDeg = 0;               // purify-cascade ladder position
       this._purifyLast = 0;
       this._game = null;
+      // Offline rendering (studio/render.js). An OfflineAudioContext's clock
+      // does not advance until startRendering(), so a mixer driven by
+      // ctx.currentTime would pile the entire soundtrack onto t=0. In offline
+      // mode the caller sets _simT to the run's own elapsed time before each
+      // step and every voice is scheduled against THAT. Same graph, same
+      // numbers, deterministic timing instead of wall-clock timing.
+      this.offline = false;
+      this._simT = null;                 // sim clock (s) while rendering offline
+      this._ends = null;                 // offline voice end times (onended never fires in time)
     }
 
     // opts.headless: skip the global unlock / mute-hotkey listeners (used by
@@ -167,6 +176,26 @@
       return s.attach(game, { headless: true });
     }
 
+    /**
+     * The studio's mixer: the same graph, built into an OfflineAudioContext,
+     * scheduled on the SIM clock. The caller advances `_simT` one step at a
+     * time while replaying the run, then calls ctx.startRendering() once — so
+     * the whole soundtrack is computed faster than real time and comes out the
+     * same on every machine, which real-time capture never can.
+     *
+     * Not muted, never attached to the page: an offline context has no
+     * speakers to reach.
+     */
+    static forOffline(ctx, game) {
+      const s = new Sfx();
+      s.muted = false;
+      s.offline = true;
+      s._ends = [];
+      s._simT = 0;
+      s._buildGraph(ctx, ctx.destination);
+      return s.attach(game, { headless: true });
+    }
+
     // Unhook a forRecording/forReplay mixer from the shared context. The Sfx
     // itself is garbage after this; build a new one for the next game.
     dispose() {
@@ -205,10 +234,28 @@
       this._noiseBuf = buf;
     }
 
+    /**
+     * The clock every voice is scheduled against: the sim's own elapsed time
+     * when rendering offline, the audio context's otherwise. One accessor, so
+     * a new voice cannot accidentally schedule on the wrong one.
+     */
+    _now() {
+      if (this._simT != null) return this._simT;
+      return this.ctx ? this.ctx.currentTime : 0;
+    }
+
     _ok(kind, minGap) {
-      if (!this.ctx || this.muted || this.ctx.state !== 'running') return false;
-      if (this.voices >= MAX_VOICES) return false;
-      const t = this.ctx.currentTime;
+      if (!this.ctx || this.muted) return false;
+      if (!this.offline && this.ctx.state !== 'running') return false;
+      const t = this._now();
+      // Offline, onended fires during rendering rather than during scheduling,
+      // so voices are counted by their scheduled end instead.
+      if (this.offline && this._ends) {
+        let live = 0;
+        for (let i = 0; i < this._ends.length; i++) if (this._ends[i] > t) this._ends[live++] = this._ends[i];
+        this._ends.length = live;
+        this.voices = live;
+      }
       if (kind && minGap) {
         if ((this._next[kind] || 0) > t) return false;
         this._next[kind] = t + minGap;
@@ -216,15 +263,16 @@
       return true;
     }
 
-    _claim(node) {                       // voice accounting via onended
+    _claim(node, endT) {                 // voice accounting via onended
       this.voices++;
+      if (this.offline) { if (this._ends && endT != null) this._ends.push(endT); return; }
       node.onended = () => { this.voices = Math.max(0, this.voices - 1); };
     }
 
     // Oscillator voice with a PHI envelope: decay = attack * PHI^3 by default.
     // o: {type, f0, f1, peak, attack, decay, at, dest}
     _tone(o) {
-      const ctx = this.ctx, t0 = ctx.currentTime + (o.at || 0);
+      const ctx = this.ctx, t0 = this._now() + (o.at || 0);
       const attack = o.attack != null ? o.attack : 0.008;
       const decay  = o.decay  != null ? o.decay  : attack * PHI * PHI * PHI;
       const osc = ctx.createOscillator();
@@ -237,12 +285,12 @@
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + attack + decay);
       osc.connect(g); g.connect(o.dest || this.master);
       osc.start(t0); osc.stop(t0 + attack + decay + 0.02);
-      this._claim(osc);
+      this._claim(osc, t0 + attack + decay + 0.02);
     }
 
     // Filtered noise voice. o: {dur, type, f0, f1, Q, peak, attack, at, dest}
     _noise(o) {
-      const ctx = this.ctx, t0 = ctx.currentTime + (o.at || 0);
+      const ctx = this.ctx, t0 = this._now() + (o.at || 0);
       const dur = o.dur, attack = o.attack != null ? o.attack : dur * (1 - IPHI);
       const src = ctx.createBufferSource();
       src.buffer = this._noiseBuf; src.loop = true;
@@ -257,7 +305,7 @@
       g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
       src.connect(f); f.connect(g); g.connect(o.dest || this.master);
       src.start(t0); src.stop(t0 + dur + 0.02);
-      this._claim(src);
+      this._claim(src, t0 + dur + 0.02);
     }
 
     // ---- event sounds -------------------------------------------------------
@@ -378,7 +426,7 @@
     }
 
     _terraform(d) {
-      const t = this.ctx ? this.ctx.currentTime : 0;
+      const t = this._now();
       if (d.tool === 'purify' || d.tool === 'purgeChain') {
         if (!this._ok('purify', 0.05)) return;
         // Cascade: successive purifies within a breath climb the ladder.

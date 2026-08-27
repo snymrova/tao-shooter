@@ -2,6 +2,42 @@
 
 ## Deferred Items
 
+### Bit-identical audio is not available from Web Audio (2026-08-27)
+
+Found building Phase 3's determinism gate. Chrome renders an
+`OfflineAudioContext` graph across threads, so the order in which voices are
+summed — and with it the last bits of every float — varies between renders of
+an identical schedule.
+
+- **Measured, not assumed:** on the real `sfx.js` graph, two renders of one
+  fixed voice list differ by at most **3×10⁻⁸** (≈ −150 dBFS), with tones alone
+  and with filtered noise alone. Instrumented, the *scheduling* was provably
+  identical across renders — same fx draw count (48053), same voice count (84),
+  same hash of every `start(t)` and frequency. Individual node types
+  (oscillator, gain envelope, compressor, delay+feedback, looping buffer
+  source) are each stable in isolation; the whole graph is not.
+- **Consequence:** a 16-bit WAV of the same run differs in ~16 samples of
+  768,000, each by one LSB, because the float error only reaches the file when
+  a sample sits on a rounding boundary. The muxed AAC therefore differs too, so
+  the final `.mp4` is not byte-identical across renders even though its video
+  track is.
+- **What the gate asserts instead** (`studio/render.js` `compare`): identical
+  cue trace, and every sample within one LSB at 16 bits — the quantization
+  floor of the format, below which no difference can be written down. Printed
+  with the real numbers on every `--twice`, never hand-waved.
+- **What would fix it, if it ever matters:** rendering the soundtrack outside
+  Web Audio — a small offline synth reading the same event timeline. That is a
+  rewrite of `sfx.js`'s voice layer and buys nothing audible, so it is not
+  planned. Recorded here so the next person does not spend a day re-deriving
+  that seeding cannot help.
+
+### `--aspect 16:9` is refused, not implemented (2026-08-27)
+
+`studio/render.js` throws on any aspect but 9:16 rather than quietly rendering
+the wrong thing. The framing path exists (`share.js` `_blitPortrait` already
+takes a `'16:9'` branch); what is missing is the HUD strip's landscape layout.
+Phase 4 is what will want it.
+
 ### ~~Chained runs recorded tokens that were not true~~ — RESOLVED 2026-08-27 (SIM_VERSION 14)
 
 - **Found:** building the Gallery's Watch (platform plan Phase 1) — the first

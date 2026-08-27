@@ -128,7 +128,7 @@
       // danger: golden interval, off the ladder
       this.droneGold = this._osc('sine', ROOT * PHI, 0.08, this.lanes.danger);
 
-      this._nextBeat = ctx.currentTime + 0.1;
+      this._nextBeat = this._now() + 0.1;
     }
 
     _osc(type, f, gain, dest) {
@@ -169,7 +169,7 @@
     // ---- state -----------------------------------------------------------------
     _end(kind) {
       this.p.phase = kind;
-      if (this.ctx) this._endT = this.ctx.currentTime;
+      if (this.ctx) this._endT = this._now();
     }
 
     _poll() {
@@ -208,11 +208,25 @@
     }
 
     // ---- per-frame -------------------------------------------------------------
+    /**
+     * The score's clock. Offline (studio/render.js) the mixer carries the sim's
+     * elapsed time and the sequencer schedules against that, so the music lands
+     * on the same beats on every machine; live, it is the audio context's.
+     * Read through the Sfx because the two must never disagree — the drum and
+     * the kill that cues it are on one timeline or the piece is not in time.
+     */
+    _now() {
+      const s = this.sfx;
+      if (s && s._simT != null) return s._simT;
+      return this.ctx ? this.ctx.currentTime : 0;
+    }
+
     tick(dt) {
       const sfx = this.sfx;
-      if (!sfx || !sfx.ctx || sfx.ctx.state !== 'running') return;
+      if (!sfx || !sfx.ctx) return;
+      if (!sfx.offline && sfx.ctx.state !== 'running') return;
       if (!this.ctx) this._build(sfx.ctx, sfx.master);
-      const ctx = this.ctx, now = ctx.currentTime, p = this.p;
+      const ctx = this.ctx, now = this._now(), p = this.p;
 
       this._pollT -= dt;
       if (this._pollT <= 0) { this._pollT = POLL; this._poll(); }

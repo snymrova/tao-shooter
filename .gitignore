@@ -5,3 +5,6 @@ node_modules/
 .gstack/
 assets/models/
 !assets/atlas/*.png
+
+# Rendered video and its intermediates — recomputable from an 11 KB token.
+out/

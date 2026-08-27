@@ -194,12 +194,12 @@ only through the API with a rate limit; `jobs` and `posts` admin-only.
 | **0** | **Foundation** ✅ | Aim quantization + SIM_VERSION 13; binary token codec v2; `engine/v13/` freeze script; tests | `npm test` green incl. new codec round-trip; paired 20-seed batch shows no balance shift |
 | **1** | **Local gallery** ✅ | `runstore.js` (IndexedDB: summary + token + poster); Gallery screen; watch a stored run as a live replay with scrub + speed | A run survives reload and replays to the same end hash |
 | **2** | **Backend** | PocketBase schema + rules; upload from the end screen; node verify worker re-simulating with the frozen engine; global gallery + leaderboards (all-time / today's world / per-seed); moderation | A tampered token is rejected; a legitimate one verifies unattended |
-| **3** | **Render core** | `studio/render.js`: headless Chrome + WebCodecs video + OfflineAudioContext audio + ffmpeg mux; CLI `studio render <token> --aspect 9:16 --window best` | Frame-exact 1080×1920 @60 fps with sound, byte-stable across two runs of the same token |
+| **3** | **Render core** ✅ | `studio/render.js`: headless Chrome + WebCodecs video + OfflineAudioContext audio + ffmpeg mux; CLI `npm run studio -- --seed N` / `--token FILE` | Frame-exact 1080×1920 @60 fps with sound, byte-stable across two runs of the same token — met for frames and video; audio restated and measured, see §7 |
 | **4** | **Content factory** | `studio/generate|score|cut|caption`; story-shape scorer; hook template bank; reject gate | 50 generated runs → the scorer's top 5 are watchable to a human; the bottom 5 are correctly rejected |
 | **5** | **Publishing** | Platform adapters (YouTube / TikTok / Instagram) behind one interface; approval queue UI; scheduler with jitter and dedupe; metrics ingest | One real post per platform, end to end, from approval to live URL |
 | **6** | **Ops** | Backups, health checks, disk budget, runbook, cost sheet | Restore from backup verified once |
 
-Phases 0–1 need no infrastructure and no deployment. Phase 2 is the first that
+Phases 0–1 and 3 need no infrastructure and no deployment. Phase 2 is the first that
 requires a host for the backend. The game itself is now published — GitHub
 Pages, 2026-08-27 — which is the precondition for a shared gallery meaning
 anything; a PocketBase host is still to be chosen.
@@ -397,10 +397,96 @@ needs, so it is built here where it can be watched with a human eye.
   and handed back on close, so a replay no longer inherits the live run's or
   leaves its own behind.
 
-**Next:** Phase 2 — PocketBase schema and rules, upload from the end screen, the
-node verify worker re-simulating with the frozen engine, and the global gallery.
-The verifier's core now exists and runs in both node and the browser
-(`Engines.load` + `endHash`); what is missing is the transport, the schema and
-the queue, and a host to run them on. The game is live on GitHub Pages as of
-2026-08-27 (`https://snymrova.github.io/tao-shooter/`), so the front end a
-global gallery would attach to exists and is public.
+### Phase 3 — Render core — **SHIPPED 2026-08-27**
+
+*`npm test` 74/74 across eight suites (19 determinism + 8 codec + 7 watch + 9
+engine-loader + 6 run store + 4 webm-fix + 6 pick-window + 15 studio) plus the
+frozen-engine check. `npm run studio:gate` passes on Chrome 145 / ffmpeg 6.1 /
+node 22: two renders of seed 7, in two separate browsers, produce bit-identical
+frames, a byte-identical VP9 master (`d205efe541bad29a` both times) and an
+identical cue trace; the 16-bit audio differs in 16 samples of 768,000, each by
+one LSB. A full default render is 1080×1920 @60, 22 s, 5.6 MB, 180 s of wall
+clock.*
+
+`studio/` turns an 11 KB token into a video. Node's part is small — serve the
+game over HTTP, drive a headless Chrome, collect bytes, call ffmpeg. The render
+happens **inside a live `index.html`**, through the same `Shell.render`, the
+same VFX and the same Sfx graph the player gets. A separate "render path" would
+drift from the game within a week and then published video would be of a game
+nobody plays.
+
+- **`studio/cdp.js`, `serve.js`, `chrome.js`** — a WebSocket + DevTools Protocol
+  client, a static server and a Chrome launcher, hand-rolled, because the repo
+  installs nothing and `npm test` runs on plain node. About 400 lines total.
+  `npm run serve` no longer needs python either.
+- **Three passes over one token, each a fresh deterministic replay.** *Analyse*
+  replays the whole run with Telemetry attached, so `pickWindow` chooses the
+  best 20 s from the run's own shape and the HUD strip knows its Mastery — 235 KB
+  of samples, re-derived from 11 KB, never stored. *Video* seeks to the window
+  and steps exactly one fixed dt per frame, encoding each with a computed
+  timestamp; nothing is real time, so a slow machine makes a slow render rather
+  than a stuttering video. *Audio* replays the window again into an
+  `OfflineAudioContext`.
+- **The audio seam (D6).** `sfx.js` and `bgm.js` scheduled every voice against
+  `ctx.currentTime`, which in an offline context does not advance until
+  `startRendering()` — the whole soundtrack would land on t=0. Both now read a
+  `_now()` that returns the SIM clock while rendering offline, and
+  `Sfx.forOffline` counts voices by their scheduled end because `onended`
+  fires during rendering, not during scheduling. Nine call sites, one accessor,
+  live playback untouched.
+- **Framing.** The shell canvas is sized to 1080×1690 — exactly the story
+  frame's video area — so `_blitPortrait` blits it 1:1 and no published pixel is
+  resampled. `--zoom` (default 1.5) is spent as **device pixel ratio**, not as an
+  upscale: the viewport becomes 720×1127 world pixels drawn into 1080×1690 real
+  ones, the same path a retina phone takes. At zoom 1 the player is a 20-pixel
+  speck on a phone screen; tighter must not mean blurrier.
+- **`share.js` `baseUrl()` honours `PUBLISH_URL`.** The studio renders on
+  `http://127.0.0.1:<random port>`, and a clip whose call to action is a
+  loopback address is a clip with no call to action.
+
+**What the gate found, which is the interesting part.** Three separate things
+were breaking reproducibility, and only one of them was where anyone would look:
+
+1. **The sprite atlases decode off-thread and `ready` flips ~3 s after boot.**
+   One render started with sprites, the other with fallback shapes. It broke at
+   frame 0 rather than gradually, which is exactly why it first read as an
+   encoder problem. The studio now waits for `ready`.
+2. **The HUD footer printed the render host's ephemeral port** — the first
+   differing pixel in the whole 6.2 MB frame was at y=1814, inside the strip.
+   Hence `PUBLISH_URL`.
+3. **OpenH264's rate control is not reproducible.** With frames proven
+   bit-identical, the encoder still emitted a different byte count on every run,
+   in *both* VBR and CBR — it adapts to how fast frames arrive, so its output is
+   a function of the machine's mood. Measured over three runs of one synthetic
+   clip: avc VBR and CBR unstable, **VP9 stable in both bitrate and quantizer
+   mode, AV1 stable in quantizer mode**. The master is therefore VP9 at a
+   constant quantizer (IVF), and `--codec avc1…` still works but is documented
+   as unable to pass `--twice`. An `.mp4` output is transcoded from that master
+   by libx264, which *is* deterministic (verified byte-identical twice).
+
+**And what the gate could not be given, stated plainly.** Chrome renders an
+`OfflineAudioContext` graph across threads, so summation order — and with it the
+last bits of every float — varies between runs. Measured directly on the real
+Sfx graph: max difference **3×10⁻⁸**, about −150 dBFS, present with tones alone
+and with noise alone, while the *scheduling* was provably identical (same fx
+draw count, same 84 voices, same schedule hash). Bit-identical audio is not
+available from Web Audio and no amount of seeding buys it. So the audio half of
+the gate is restated as what can honestly be asserted and is now measured on
+every `--twice`: the same cue trace, and every sample within one LSB at 16 bits
+— which is the quantization floor of the format, the point below which no
+difference can be written down at all.
+
+**Left open:** `--aspect 16:9` is refused rather than half-implemented; the
+factory (Phase 4) is what will want it. The bot's `skillPriority` still builds
+shallow by construction, so bot footage is not a model of human play — fine for
+supply, and the reason D7 mixes in real gallery runs.
+
+**Next:** Phase 4 — the content factory (`generate|score|cut|caption`), which
+needs nothing that does not now exist: `studio/render.js` renders, `pickWindow`
+already cuts, and a batch of bot runs is an infinite supply. Or Phase 2 —
+PocketBase schema and rules, upload from the end screen, the node verify worker,
+the global gallery. Phase 2's verifier core exists and runs in both node and the
+browser (`Engines.load` + `endHash`); what is missing is the transport, the
+schema, the queue, and **a host**, which is the only thing on this plan that
+cannot be built on this machine. The game itself is live on GitHub Pages as of
+2026-08-27 (`https://snymrova.github.io/tao-shooter/`).

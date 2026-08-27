@@ -50,11 +50,30 @@ re-basing the leaderboard.
 
 ```sh
 npm run serve          # http://localhost:8000  — file:// will not work
-npm test               # 59 tests, 7 suites, plus the frozen-engine check
+npm test               # 74 tests, 8 suites, plus the frozen-engine check
 npm run freeze         # snapshot the current sim into engine/v<SIM_VERSION>/
 ```
 
 `npm test` needs nothing but node. There are no runtime dependencies at all.
+
+## The studio
+
+An 11 KB token renders to a 1080×1920 @60 video, sound and all:
+
+```sh
+npm run studio -- --seed 7 --out out/seed7.mp4    # generate a bot run and render it
+npm run studio -- --token out/run.tok --from best # render the best 20 s of a saved run
+npm run studio:gate                               # render the same token twice and compare
+```
+
+Node serves the game and drives a headless Chrome; the frames are drawn by the
+game's own renderer inside a live `index.html`, encoded through WebCodecs with
+computed timestamps, and muxed by ffmpeg against a soundtrack rendered in an
+`OfflineAudioContext`. Nothing is captured in real time, so a slow machine makes
+a slow render rather than a stuttering video.
+
+Requires Chrome and ffmpeg. Still no npm dependencies — the DevTools client,
+the WebSocket, the static server and the IVF container are all in `studio/`.
 
 ## Headless play
 
@@ -73,6 +92,7 @@ not weight scaling) and reports win rate and median arc. Every balance claim in
 | `engine-loader.js` | loads a frozen `engine/v<N>/` build into its own namespace |
 | `runstore.js`, `gallery.js` | IndexedDB archive; browse and watch your own runs |
 | `share.js`, `telemetry.js`, `amp.js` | share cards, best-window scoring, Mastery |
+| `studio/` | headless video rendering: Chrome + WebCodecs + ffmpeg, no deps |
 | `vfx.js`, `sfx.js`, `bgm.js`, `sprites.js` | the presentation layer |
 
 ## Documents
